@@ -13,7 +13,8 @@ Journal de rapports quotidiens, pensé d'abord pour l'iPhone. Il fonctionne hors
 - **Statistiques** : série de jours 🔥, heures du mois, mots écrits, graphique par semaine, ressenti sur 30 jours
 - Partager un rapport (feuille de partage iOS), le dupliquer ou le modifier
 - **Exports** : sauvegarde JSON (avec restauration ou fusion), Markdown, CSV pour Excel, impression et PDF
-- Rappel quotidien, verrouillage par code à 4 chiffres, thème clair, sombre ou automatique
+- Rappel quotidien, verrouillage par code à 4 chiffres
+- 🎨 **Personnalisation complète** (Réglages) : 9 thèmes prêts, couleur principale et couleurs du fond, mode clair, sombre ou automatique, décor du fond (dégradé, points, lignes), style des cartes, police (système, arrondie, classique, machine à écrire, manuscrite), taille du texte, arrondi des coins, espacement, animations, vibrations, choix des champs affichés, emojis du ressenti, icônes du bas, écran d'ouverture, premier jour de la semaine, nom de l'appli, salutation avec ton prénom, et copie ou collage d'un thème
 - Synchronisation optionnelle avec `server.py`
 
 ## Langages
