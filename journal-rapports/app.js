@@ -20,6 +20,33 @@
     { id: "t-probleme", name: "Problème", color: "#b7791f", special: false },
     { id: "t-reussite", name: "Réussite", color: "#1f9d5c", special: false },
   ];
+  const DEFAULT_CUSTOM = {
+    preset: "classique", accent: "#2f6fde", bgLight: "#f6f5f2", bgDark: "#15171a",
+    bgStyle: "plain", cardStyle: "border", font: "system", fontSize: 16, dateFormat: "short",
+    radius: 14, density: "normal", animations: true, haptics: true,
+    showTags: true, showMood: true, showHours: true, showPlace: true, showPinned: true, showInsert: true,
+    titlePlaceholder: "", contentPlaceholder: "", moods: ["😣", "😕", "😐", "🙂", "😄"],
+    appName: "Mes Rapports", firstName: "", startView: "write", weekStart: 1, tabLabels: true,
+    tabIcons: ["✏️", "📚", "📅", "📈", "⚙️"],
+  };
+  const PRESETS = [
+    { id: "classique", name: "Classique", accent: "#2f6fde", bgLight: "#f6f5f2", bgDark: "#15171a" },
+    { id: "ocean", name: "Océan", accent: "#0e8fa8", bgLight: "#eef6f8", bgDark: "#0f1c22" },
+    { id: "foret", name: "Forêt", accent: "#2e7d4f", bgLight: "#f1f5ef", bgDark: "#131a15" },
+    { id: "soleil", name: "Coucher de soleil", accent: "#e4572e", bgLight: "#fbf3ee", bgDark: "#1e1512" },
+    { id: "lavande", name: "Lavande", accent: "#7b5cd6", bgLight: "#f4f2fb", bgDark: "#17141f" },
+    { id: "rose", name: "Rose", accent: "#d63c7a", bgLight: "#fbf1f5", bgDark: "#1f1318" },
+    { id: "sable", name: "Sable", accent: "#b07a2a", bgLight: "#f7f1e6", bgDark: "#1c1812" },
+    { id: "minuit", name: "Minuit", accent: "#4f7cff", bgLight: "#e9edf5", bgDark: "#0b0f1a" },
+    { id: "graphite", name: "Graphite", accent: "#4b5563", bgLight: "#f2f2f2", bgDark: "#121212" },
+  ];
+  const FONTS = {
+    system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif',
+    rounded: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", -apple-system, sans-serif',
+    serif: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
+    mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+    hand: '"Noteworthy", "Marker Felt", "Chalkboard SE", "Segoe Print", "Comic Sans MS", cursive',
+  };
   const DEFAULT_TEMPLATE =
     "✅ Réalisé :\n- \n\n⏳ En cours :\n- \n\n⚠️ Problèmes rencontrés :\n- \n\n🎯 Pour demain :\n- ";
 
@@ -39,7 +66,7 @@
     return { reports: [], tags: structuredClone(DEFAULT_TAGS), settings: defaultSettings() };
   }
   function defaultSettings() {
-    return { template: DEFAULT_TEMPLATE, theme: "auto", reminderOn: false, reminderTime: "18:00",
+    return { custom: structuredClone(DEFAULT_CUSTOM), template: DEFAULT_TEMPLATE, theme: "auto", reminderOn: false, reminderTime: "18:00",
              pinHash: null, syncUrl: "", lastBackup: null };
   }
   // Dans un lien claude.ai (« artifact »), les rapports sont aussi gardés dans le compte Claude.
@@ -100,7 +127,7 @@
       }
       cloud = { api, base };
       store.set(KEY, JSON.stringify(db));
-      applyTheme(); renderTagPicker(); refreshCurrent(); if (currentView === "settings") renderSettings();
+      applyTheme(); applyCustom(); renderTagPicker(); refreshCurrent(); if (currentView === "settings") renderSettings();
       updateEditHint(); checkReminder();
       pushCloud(); // envoie ce qui n'était que dans ce navigateur
     } catch (e) { console.error(e); setCloudState("⚠️ Compte injoignable : rapports gardés dans ce navigateur."); }
@@ -116,13 +143,19 @@
   const fromISO = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
   const today = () => toISO(new Date());
   const fmtLong = (iso) => fromISO(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  const fmtShort = (iso) => fromISO(iso).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
-  const MOODS = ["", "😣", "😕", "😐", "🙂", "😄"];
+  const fmtShort = (iso) => {
+    const f = db.settings.custom?.dateFormat || "short";
+    if (f === "long") return fmtLong(iso);
+    if (f === "numeric") return fromISO(iso).toLocaleDateString("fr-FR");
+    return fromISO(iso).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+  };
+  const cust = () => ({ ...DEFAULT_CUSTOM, ...(db.settings.custom || {}) });
+  const mood = (n) => cust().moods[n - 1] || DEFAULT_CUSTOM.moods[n - 1] || "";
   const MOOD_COLORS = ["", "#d23b3b", "#e8710a", "#c9a227", "#6bb34a", "#1f9d5c"];
   const tagById = (id) => db.tags.find((t) => t.id === id);
   const words = (s) => (s.trim().match(/\S+/g) || []).length;
   const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
-  const haptic = () => { try { navigator.vibrate?.(10); } catch {} };
+  const haptic = () => { if (!cust().haptics) return; try { navigator.vibrate?.(10); } catch {} };
 
   function toast(msg) {
     const t = $("#toast");
@@ -360,6 +393,7 @@
     persist(); haptic();
     resetForm(data.date);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    renderGreeting();
     checkReminder();
   });
 
@@ -393,7 +427,7 @@
     const tags = (r.tags || []).map(tagById).filter(Boolean);
     const special = tags.find((t) => t.special);
     const excerpt = (r.content || "").replace(/\n+/g, " · ");
-    const metas = [r.mood ? MOODS[r.mood] : "", r.hours != null ? `⏱ ${r.hours} h` : "", r.place ? `📍 ${esc(r.place)}` : ""].filter(Boolean).join("  ");
+    const metas = [r.mood ? esc(mood(r.mood)) : "", r.hours != null ? `⏱ ${r.hours} h` : "", r.place ? `📍 ${esc(r.place)}` : ""].filter(Boolean).join("  ");
     return `<article class="report ${special ? "has-special" : ""}" data-id="${esc(r.id)}" ${special ? `style="--special-c:${esc(special.color)}"` : ""}>
       <div class="report-top">
         <span class="report-date">${r.pinned ? "⭐ " : ""}${esc(fmtShort(r.date))}</span>
@@ -428,7 +462,7 @@
       ${tags.length ? `<div class="report-tags">${tags.map((t) => `<span class="tag static on" style="--c:${esc(t.color)}">${esc(t.name)}</span>`).join("")}</div>` : ""}
       <div class="read-content" id="readContent">${renderContent(r.content || "")}</div>
       <div class="read-meta">
-        ${r.mood ? `<span>${MOODS[r.mood]} Ressenti</span>` : ""}
+        ${r.mood ? `<span>${esc(mood(r.mood))} Ressenti</span>` : ""}
         ${r.hours != null ? `<span>⏱ ${r.hours} h</span>` : ""}
         ${r.place ? `<span>📍 ${esc(r.place)}</span>` : ""}
         <span>${plural(words(r.content || ""), "mot")}</span>
@@ -567,7 +601,10 @@
     const byDate = {};
     db.reports.forEach((r) => (byDate[r.date] ||= []).push(r));
     const first = new Date(calMonth);
-    const startOffset = (first.getDay() + 6) % 7; // lundi = 0
+    const ws = Number(cust().weekStart);
+    const dow = ["D", "L", "M", "M", "J", "V", "S"];
+    $("#calDow").innerHTML = Array.from({ length: 7 }, (_, i) => `<span>${dow[(i + ws) % 7]}</span>`).join("");
+    const startOffset = (first.getDay() - ws + 7) % 7;
     const start = new Date(first); start.setDate(1 - startOffset);
     const t = today();
     let html = "";
@@ -662,13 +699,14 @@
       const iso = toISO(d);
       const ms = R.filter((r) => r.date === iso && r.mood).map((r) => r.mood);
       const avg = ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : 0;
-      cells += `<i title="${esc(fmtShort(iso))}${avg ? " " + MOODS[avg] : ""}" style="${avg ? `background:${MOOD_COLORS[avg]}` : ""}"></i>`;
+      cells += `<i title="${esc(fmtShort(iso))}${avg ? " " + esc(mood(avg)) : ""}" style="${avg ? `background:${MOOD_COLORS[avg]}` : ""}"></i>`;
     }
     $("#moodStrip").innerHTML = cells;
   }
 
   // ---------- Réglages ----------
   function renderSettings() {
+    renderCustom();
     $("#tagManager").innerHTML = db.tags.map((t) => `
       <div class="tag-row" data-id="${esc(t.id)}">
         <input type="color" value="${esc(t.color)}" data-act="color" aria-label="Couleur">
@@ -729,7 +767,7 @@
   $("#exportMd").addEventListener("click", () => {
     const md = "# Mes rapports\n\n" + sortedReports().map((r) => {
       const tags = (r.tags || []).map(tagById).filter(Boolean).map((t) => "`" + t.name + "`").join(" ");
-      const meta = [r.mood ? "Ressenti : " + MOODS[r.mood] : "", r.hours != null ? `Heures : ${r.hours}` : "", r.place ? "Lieu : " + r.place : ""].filter(Boolean).join(" · ");
+      const meta = [r.mood ? "Ressenti : " + mood(r.mood) : "", r.hours != null ? `Heures : ${r.hours}` : "", r.place ? "Lieu : " + r.place : ""].filter(Boolean).join(" · ");
       return `## ${fmtLong(r.date)}${r.title ? " — " + r.title : ""}\n${tags ? tags + "\n" : ""}${meta ? "_" + meta + "_\n" : ""}\n${r.content}\n`;
     }).join("\n---\n\n");
     download(`rapports-${stamp()}.md`, md, "text/markdown");
@@ -828,6 +866,119 @@
     persist(); store.del(DRAFT_KEY); applyTheme(); resetForm(); renderSettings(); toast("Tout a été effacé");
   });
 
+  // ---------- Personnalisation ----------
+  function applyCustom() {
+    const c = cust();
+    const light = `--accent:${c.accent};--bg:${c.bgLight};--surface:color-mix(in srgb, ${c.bgLight} 18%, #fff);--surface-2:color-mix(in srgb, ${c.bgLight}, #000 4%);--border:color-mix(in srgb, ${c.bgLight}, #000 10%);`;
+    const dark = `--accent:color-mix(in srgb, ${c.accent}, #fff 18%);--bg:${c.bgDark};--surface:color-mix(in srgb, ${c.bgDark}, #fff 6%);--surface-2:color-mix(in srgb, ${c.bgDark}, #fff 11%);--border:color-mix(in srgb, ${c.bgDark}, #fff 17%);`;
+    const common = `--font:${FONTS[c.font] || FONTS.system};--fs:${Number(c.fontSize) || 16}px;--radius:${Number(c.radius)}px;`;
+    let st = $("#customStyle");
+    if (!st) { st = document.createElement("style"); st.id = "customStyle"; document.head.appendChild(st); }
+    st.textContent = `:root{${common}${light}}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${dark}}}
+:root[data-theme="dark"]{${dark}}`;
+    const meta = $$('meta[name="theme-color"]');
+    if (meta[0]) meta[0].content = c.bgLight;
+    if (meta[1]) meta[1].content = c.bgDark;
+
+    const b = document.body;
+    b.className = b.className.replace(/\b(density|cards|bg)-\S+|\bno-anim\b|\bno-tablabels\b/g, "").trim();
+    b.classList.add("density-" + c.density, "cards-" + c.cardStyle, "bg-" + c.bgStyle);
+    if (!c.animations) b.classList.add("no-anim");
+    if (!c.tabLabels) b.classList.add("no-tablabels");
+
+    $$("[data-field]").forEach((el) => { el.hidden = c[el.dataset.field] === false; });
+    $$("button", f.mood).forEach((btn) => { btn.textContent = mood(+btn.dataset.mood); });
+    $$(".tab .ti").forEach((el, i) => { el.textContent = c.tabIcons[i] || DEFAULT_CUSTOM.tabIcons[i]; });
+    f.title.placeholder = c.titlePlaceholder || "Ex. : Chantier, réunion client…";
+    f.content.placeholder = c.contentPlaceholder || "Décris ta journée… (astuce : appuie sur le micro du clavier pour dicter)";
+    document.title = c.appName || DEFAULT_CUSTOM.appName;
+    renderGreeting();
+  }
+
+  function renderGreeting() {
+    const c = cust(), g = $("#greeting");
+    if (!c.firstName.trim()) { g.hidden = true; return; }
+    const h = new Date().getHours();
+    const hello = h < 5 ? "Bonne nuit" : h < 18 ? "Bonjour" : "Bonsoir";
+    const done = db.reports.some((r) => r.date === today());
+    g.innerHTML = `${hello} <b>${esc(c.firstName.trim())}</b> 👋 · ${esc(fmtLong(today()))}${done ? " · rapport du jour écrit ✓" : ""}`;
+    g.hidden = false;
+  }
+
+  function renderCustom() {
+    const c = cust();
+    $$("[data-c]").forEach((el) => {
+      const v = c[el.dataset.c];
+      if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+    });
+    $("#fontSizeVal").textContent = c.fontSize + " px";
+    $("#radiusVal").textContent = c.radius + " px";
+    $("#presetGrid").innerHTML = PRESETS.map((p) => `<button type="button" class="preset ${c.preset === p.id ? "on" : ""}" data-p="${p.id}">
+      <span class="sw"><i style="background:${p.bgLight}"></i><i style="background:${p.accent}"></i><i style="background:${p.bgDark}"></i></span>${esc(p.name)}</button>`).join("");
+    $("#moodInputs").innerHTML = c.moods.map((m, i) => `<input type="text" maxlength="8" value="${esc(m)}" data-i="${i}" aria-label="Emoji ${i + 1}">`).join("");
+    $("#tabInputs").innerHTML = c.tabIcons.map((m, i) => `<input type="text" maxlength="8" value="${esc(m)}" data-i="${i}" aria-label="Icône ${TITLES[Object.keys(TITLES)[i]]}">`).join("");
+  }
+
+  function setCustom(patch) {
+    db.settings.custom = { ...cust(), ...patch };
+    applyCustom(); persist();
+  }
+  const NUM_KEYS = ["fontSize", "radius", "weekStart"];
+  $("#customCard").addEventListener("input", (e) => {
+    const el = e.target, k = el.dataset.c;
+    if (k) {
+      let v = el.type === "checkbox" ? el.checked : el.value;
+      if (NUM_KEYS.includes(k)) v = Number(v);
+      const patch = { [k]: v };
+      if (["accent", "bgLight", "bgDark"].includes(k)) patch.preset = "perso";
+      setCustom(patch);
+      if (k === "fontSize") $("#fontSizeVal").textContent = v + " px";
+      if (k === "radius") $("#radiusVal").textContent = v + " px";
+      if (patch.preset) $$(".preset").forEach((p) => p.classList.remove("on"));
+      return;
+    }
+    const list = el.closest("#moodInputs") ? "moods" : el.closest("#tabInputs") ? "tabIcons" : null;
+    if (list) {
+      const arr = [...cust()[list]];
+      arr[+el.dataset.i] = el.value.trim() || DEFAULT_CUSTOM[list][+el.dataset.i];
+      setCustom({ [list]: arr });
+    }
+  });
+  $("#presetGrid").addEventListener("click", (e) => {
+    const b = e.target.closest(".preset"); if (!b) return;
+    const p = PRESETS.find((x) => x.id === b.dataset.p);
+    haptic();
+    setCustom({ preset: p.id, accent: p.accent, bgLight: p.bgLight, bgDark: p.bgDark });
+    renderCustom();
+  });
+  $("#resetCustom").addEventListener("click", async () => {
+    if (!(await ask("Remettre toute l'apparence comme au départ ? Tes rapports ne sont pas touchés.", { ok: "Réinitialiser", danger: true }))) return;
+    db.settings.custom = structuredClone(DEFAULT_CUSTOM);
+    db.settings.theme = "auto";
+    applyTheme(); applyCustom(); persist(); renderCustom(); $("#themeSel").value = "auto";
+    toast("Apparence réinitialisée");
+  });
+  $("#copyTheme").addEventListener("click", async () => {
+    const { firstName, ...theme } = cust();
+    try { await navigator.clipboard.writeText(JSON.stringify({ rapportsTheme: 1, theme: db.settings.theme, ...theme })); toast("Thème copié : envoie-le à qui tu veux"); }
+    catch { toast("Copie impossible"); }
+  });
+  $("#pasteTheme").addEventListener("click", async () => {
+    let txt = "";
+    try { txt = await navigator.clipboard.readText(); } catch {}
+    if (!txt) { toast("Copie d'abord un thème, puis réessaie"); return; }
+    try {
+      const t = JSON.parse(txt);
+      if (!t.rapportsTheme) throw 0;
+      const patch = {};
+      for (const k of Object.keys(DEFAULT_CUSTOM)) if (k in t && k !== "firstName" && typeof t[k] === typeof DEFAULT_CUSTOM[k]) patch[k] = t[k];
+      if (["auto", "light", "dark"].includes(t.theme)) { db.settings.theme = t.theme; applyTheme(); }
+      setCustom(patch); renderCustom(); $("#themeSel").value = db.settings.theme;
+      toast("Thème appliqué ✓");
+    } catch { toast("Ce n'est pas un thème valide"); }
+  });
+
   // ---------- Rappel ----------
   let bannerDismissed = null;
   function checkReminder() {
@@ -845,6 +996,7 @@
 
   // ---------- Démarrage ----------
   applyTheme();
+  applyCustom();
   const draft = (() => { try { return JSON.parse(store.get(DRAFT_KEY)); } catch { return null; } })();
   if (draft && (draft.content || draft.title)) {
     if (draft.editing && db.reports.some((r) => r.id === draft.editing)) {
@@ -865,6 +1017,7 @@
   // Ouvrir directement un onglet via l'URL (raccourcis de l'écran d'accueil)
   const v = new URLSearchParams(location.search).get("view");
   if (v && TITLES[v]) show(v);
+  else if (cust().startView !== "write" && TITLES[cust().startView]) show(cust().startView);
 
   // Version lien claude.ai : on masque ce qui n'y marche pas, et on garde les rapports dans le compte
   if (ART) {

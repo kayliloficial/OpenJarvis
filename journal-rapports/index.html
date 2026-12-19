@@ -28,6 +28,7 @@
   <main id="main">
     <!-- ÉCRIRE -->
     <section class="view active" id="view-write" aria-label="Écrire un rapport">
+      <p class="greeting" id="greeting" hidden></p>
       <div class="card">
         <div class="row">
           <label class="field grow">
@@ -45,12 +46,12 @@
           <input type="text" id="fTitle" placeholder="Ex. : Chantier, réunion client…" maxlength="120" autocomplete="off">
         </label>
 
-        <div class="field">
+        <div class="field" data-field="showTags">
           <span>Étiquettes</span>
           <div class="tag-picker" id="fTags"></div>
         </div>
 
-        <div class="field">
+        <div class="field" data-field="showMood">
           <span>Ressenti de la journée</span>
           <div class="mood-picker" id="fMood" role="radiogroup">
             <button type="button" data-mood="1" aria-label="Très mauvais">😣</button>
@@ -62,11 +63,11 @@
         </div>
 
         <div class="row">
-          <label class="field grow">
+          <label class="field grow" data-field="showHours">
             <span>Heures travaillées</span>
             <input type="number" id="fHours" inputmode="decimal" min="0" max="24" step="0.25" placeholder="0">
           </label>
-          <label class="field grow">
+          <label class="field grow" data-field="showPlace">
             <span>Lieu</span>
             <input type="text" id="fPlace" placeholder="Optionnel" maxlength="80" autocomplete="off">
           </label>
@@ -75,7 +76,7 @@
         <div class="field">
           <div class="field-head">
             <span>Ce que j'ai fait</span>
-            <div class="mini-actions">
+            <div class="mini-actions" data-field="showInsert">
               <button type="button" class="link-btn" id="insertTime">+ Heure</button>
               <button type="button" class="link-btn" id="insertBullet">+ Puce</button>
               <button type="button" class="link-btn" id="insertTask">+ Tâche</button>
@@ -86,7 +87,7 @@
           <div class="meta-line"><span id="wordCount">0 mot</span><span id="draftState"></span></div>
         </div>
 
-        <label class="switch-line">
+        <label class="switch-line" data-field="showPinned">
           <input type="checkbox" id="fPinned">
           <span>⭐ Marquer comme favori</span>
         </label>
@@ -132,9 +133,7 @@
           <h2 id="calLabel"></h2>
           <button class="icon-btn" id="calNext" aria-label="Mois suivant">›</button>
         </div>
-        <div class="cal-grid cal-dow">
-          <span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span>
-        </div>
+        <div class="cal-grid cal-dow" id="calDow"></div>
         <div class="cal-grid" id="calGrid"></div>
       </div>
       <h3 class="section-title" id="calDayTitle"></h3>
@@ -160,6 +159,120 @@
 
     <!-- RÉGLAGES -->
     <section class="view" id="view-settings" aria-label="Réglages">
+      <div class="card" id="customCard">
+        <h3 class="card-title">🎨 Personnalisation</h3>
+        <p class="muted">Tout s'applique immédiatement. Touche une rubrique pour l'ouvrir.</p>
+
+        <details class="group" open>
+          <summary>Thème et couleurs</summary>
+          <div class="preset-grid" id="presetGrid"></div>
+          <label class="field"><span>Mode</span>
+            <select id="themeSel">
+              <option value="auto">Automatique (comme l'iPhone)</option>
+              <option value="light">Toujours clair</option>
+              <option value="dark">Toujours sombre</option>
+            </select></label>
+          <div class="color-row">
+            <label><input type="color" data-c="accent"><span>Couleur principale</span></label>
+            <label><input type="color" data-c="bgLight"><span>Fond (clair)</span></label>
+            <label><input type="color" data-c="bgDark"><span>Fond (sombre)</span></label>
+          </div>
+          <label class="field"><span>Décor du fond</span>
+            <select data-c="bgStyle">
+              <option value="plain">Uni</option>
+              <option value="gradient">Dégradé</option>
+              <option value="dots">Points</option>
+              <option value="lines">Lignes de cahier</option>
+            </select></label>
+          <label class="field"><span>Style des cartes</span>
+            <select data-c="cardStyle">
+              <option value="border">Avec bordure</option>
+              <option value="shadow">Avec ombre</option>
+              <option value="flat">Plat</option>
+            </select></label>
+        </details>
+
+        <details class="group">
+          <summary>Texte</summary>
+          <label class="field"><span>Police</span>
+            <select data-c="font">
+              <option value="system">Système (iPhone)</option>
+              <option value="rounded">Arrondie</option>
+              <option value="serif">Classique (avec empattements)</option>
+              <option value="mono">Machine à écrire</option>
+              <option value="hand">Manuscrite</option>
+            </select></label>
+          <label class="field"><span>Taille du texte : <b id="fontSizeVal"></b></span>
+            <input type="range" data-c="fontSize" min="14" max="22" step="1"></label>
+          <label class="field"><span>Format des dates</span>
+            <select data-c="dateFormat">
+              <option value="short">Court (sam. 19 déc.)</option>
+              <option value="long">Long (samedi 19 décembre 2026)</option>
+              <option value="numeric">Chiffres (19/12/2026)</option>
+            </select></label>
+        </details>
+
+        <details class="group">
+          <summary>Forme et mouvements</summary>
+          <label class="field"><span>Arrondi des coins : <b id="radiusVal"></b></span>
+            <input type="range" data-c="radius" min="0" max="26" step="1"></label>
+          <label class="field"><span>Espacement</span>
+            <select data-c="density">
+              <option value="compact">Compact</option>
+              <option value="normal">Normal</option>
+              <option value="airy">Aéré</option>
+            </select></label>
+          <label class="switch-line"><input type="checkbox" data-c="animations"><span>Animations</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="haptics"><span>Petites vibrations au toucher</span></label>
+        </details>
+
+        <details class="group">
+          <summary>Formulaire d'écriture</summary>
+          <p class="muted">Choisis les champs à afficher.</p>
+          <label class="switch-line"><input type="checkbox" data-c="showTags"><span>Étiquettes</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="showMood"><span>Ressenti</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="showHours"><span>Heures travaillées</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="showPlace"><span>Lieu</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="showPinned"><span>Favori</span></label>
+          <label class="switch-line"><input type="checkbox" data-c="showInsert"><span>Boutons + Heure / Puce / Tâche / Modèle</span></label>
+          <label class="field"><span>Texte d'exemple du titre</span>
+            <input type="text" data-c="titlePlaceholder" maxlength="80" placeholder="Ex. : Chantier, réunion client…"></label>
+          <label class="field"><span>Texte d'exemple du rapport</span>
+            <input type="text" data-c="contentPlaceholder" maxlength="120" placeholder="Décris ta journée…"></label>
+          <div class="field"><span>Emojis du ressenti (du pire au meilleur)</span>
+            <div class="emoji-row" id="moodInputs"></div></div>
+        </details>
+
+        <details class="group">
+          <summary>Navigation et accueil</summary>
+          <label class="field"><span>Nom de l'appli</span>
+            <input type="text" data-c="appName" maxlength="30"></label>
+          <label class="field"><span>Ton prénom (pour te dire bonjour)</span>
+            <input type="text" data-c="firstName" maxlength="30" placeholder="Optionnel" autocomplete="off"></label>
+          <label class="field"><span>Écran à l'ouverture</span>
+            <select data-c="startView">
+              <option value="write">Écrire</option>
+              <option value="list">Rapports</option>
+              <option value="calendar">Calendrier</option>
+              <option value="stats">Stats</option>
+            </select></label>
+          <label class="field"><span>La semaine commence le</span>
+            <select data-c="weekStart">
+              <option value="1">Lundi</option>
+              <option value="0">Dimanche</option>
+            </select></label>
+          <label class="switch-line"><input type="checkbox" data-c="tabLabels"><span>Noms sous les icônes du bas</span></label>
+          <div class="field"><span>Icônes du bas</span>
+            <div class="emoji-row" id="tabInputs"></div></div>
+        </details>
+
+        <div class="actions">
+          <button class="btn ghost small" id="copyTheme">Copier mon thème</button>
+          <button class="btn ghost small" id="pasteTheme">Coller un thème</button>
+          <button class="btn danger small" id="resetCustom">Réinitialiser</button>
+        </div>
+      </div>
+
       <div class="card">
         <h3 class="card-title">Mes étiquettes</h3>
         <div id="tagManager"></div>
@@ -230,14 +343,6 @@
         </div>
       </div>
 
-      <div class="card">
-        <h3 class="card-title">Apparence</h3>
-        <select id="themeSel">
-          <option value="auto">Automatique (comme l'iPhone)</option>
-          <option value="light">Clair</option>
-          <option value="dark">Sombre</option>
-        </select>
-      </div>
 
       <div class="card" id="installCard">
         <h3 class="card-title">Installer sur l'iPhone</h3>
@@ -257,11 +362,11 @@
   </div>
 
   <nav class="tabbar" aria-label="Navigation">
-    <button class="tab active" data-view="write"><span class="ti">✏️</span><span>Écrire</span></button>
-    <button class="tab" data-view="list"><span class="ti">📚</span><span>Rapports</span></button>
-    <button class="tab" data-view="calendar"><span class="ti">📅</span><span>Calendrier</span></button>
-    <button class="tab" data-view="stats"><span class="ti">📈</span><span>Stats</span></button>
-    <button class="tab" data-view="settings"><span class="ti">⚙️</span><span>Réglages</span></button>
+    <button class="tab active" data-view="write"><span class="ti">✏️</span><span class="tl">Écrire</span></button>
+    <button class="tab" data-view="list"><span class="ti">📚</span><span class="tl">Rapports</span></button>
+    <button class="tab" data-view="calendar"><span class="ti">📅</span><span class="tl">Calendrier</span></button>
+    <button class="tab" data-view="stats"><span class="ti">📈</span><span class="tl">Stats</span></button>
+    <button class="tab" data-view="settings"><span class="ti">⚙️</span><span class="tl">Réglages</span></button>
   </nav>
 
   <!-- Lecture d'un rapport -->
