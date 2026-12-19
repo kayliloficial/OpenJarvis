@@ -114,6 +114,9 @@ input[type=color] { width: 46px; height: 46px; padding: 0; border: none; backgro
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .btn.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .btn.ghost { background: transparent; }
+.btn.danger.solid { background: var(--danger); color: #fff; border-color: transparent; }
+.ask-msg { font-size: 17px; margin: 8px 0 4px; white-space: pre-line; }
+.ask .actions .btn { flex: 1; }
 .btn.small { min-height: 40px; padding: 0 14px; font-size: 15px; }
 .btn.full { width: 100%; margin-top: 8px; }
 .btn-col { display: flex; flex-direction: column; gap: 8px; }

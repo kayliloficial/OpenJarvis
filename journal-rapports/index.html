@@ -11,6 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="Rapports">
   <meta name="format-detection" content="telephone=no">
   <title>Mes Rapports</title>
+  <meta name="claude:search" content="Journal de rapports quotidiens pour noter chaque jour ce que l'on a fait, à n'importe quelle date. On y ajoute des étiquettes colorées dont des étiquettes spéciales, un ressenti, des heures et des tâches, puis on retrouve tout par recherche, calendrier et statistiques. Interface claire façon application iPhone avec barre d'onglets en bas. Aussi appelé carnet de bord, journal de travail ou rapport journalier.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -202,7 +203,13 @@
         <p class="muted" id="lastBackup"></p>
       </div>
 
-      <div class="card">
+      <div class="card" id="cloudCard" hidden>
+        <h3 class="card-title">Mes données</h3>
+        <p class="muted" id="cloudState">Connexion à ton compte…</p>
+        <p class="muted">Tes rapports sont privés : personne d'autre ne peut les lire, même si tu partages le lien. Tu les retrouves en ouvrant ce lien sur n'importe quel appareil connecté à ton compte Claude.</p>
+      </div>
+
+      <div class="card" id="syncCard">
         <h3 class="card-title">Synchronisation (optionnel)</h3>
         <p class="muted">Si tu lances le petit serveur <code>server.py</code> sur ton ordinateur, indique son adresse pour sauvegarder tes rapports dessus.</p>
         <label class="field"><span>Adresse du serveur</span>
@@ -232,7 +239,7 @@
         </select>
       </div>
 
-      <div class="card">
+      <div class="card" id="installCard">
         <h3 class="card-title">Installer sur l'iPhone</h3>
         <p class="muted">Dans Safari : touche <b>Partager</b> ⬆️ puis <b>« Sur l'écran d'accueil »</b>. L'appli s'ouvrira en plein écran et fonctionnera hors connexion.</p>
       </div>
@@ -280,6 +287,16 @@
       <p class="error" id="unlockError"></p>
     </div>
   </div>
+
+  <dialog id="askDialog" class="sheet ask">
+    <div class="sheet-inner">
+      <p id="askMsg" class="ask-msg"></p>
+      <div class="actions">
+        <button class="btn ghost" id="askCancel">Annuler</button>
+        <button class="btn primary" id="askOk">OK</button>
+      </div>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

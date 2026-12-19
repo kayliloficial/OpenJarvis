@@ -42,7 +42,69 @@
     return { template: DEFAULT_TEMPLATE, theme: "auto", reminderOn: false, reminderTime: "18:00",
              pinHash: null, syncUrl: "", lastBackup: null };
   }
-  function persist() { store.set(KEY, JSON.stringify(db)); }
+  // Dans un lien claude.ai (« artifact »), les rapports sont aussi gardés dans le compte Claude.
+  const ART = typeof window.claude?.use === "function";
+  let cloud = null;          // { api, base } une fois le compte chargé
+  const synced = new Map();  // id -> JSON déjà enregistré dans le compte
+  let syncedMeta = null;
+  let cloudQueue = Promise.resolve();
+  let cloudTimer;
+  const metaOf = () => JSON.stringify({ tags: db.tags, settings: { ...db.settings, pinHash: null } });
+
+  function persist() {
+    store.set(KEY, JSON.stringify(db));
+    if (cloud) { clearTimeout(cloudTimer); cloudTimer = setTimeout(pushCloud, 400); }
+  }
+  function pushCloud() {
+    cloudQueue = cloudQueue.then(async () => {
+      const { api, base } = cloud;
+      try {
+        const ids = new Set();
+        for (const r of db.reports) {
+          ids.add(r.id);
+          const j = JSON.stringify(r);
+          if (synced.get(r.id) !== j) { await api.doc(base + "/" + r.id).set(JSON.parse(j)); synced.set(r.id, j); }
+        }
+        for (const id of [...synced.keys()]) if (!ids.has(id)) { await api.doc(base + "/" + id).delete(); synced.delete(id); }
+        const m = metaOf();
+        if (m !== syncedMeta) { await api.doc(base + "/lists/meta/config").set(JSON.parse(m)); syncedMeta = m; }
+        setCloudState("☁️ Enregistré dans ton compte Claude");
+      } catch (e) { console.error(e); setCloudState("⚠️ Synchronisation impossible pour l'instant, réessai à la prochaine modification"); }
+    });
+  }
+  function setCloudState(t) { const el = document.getElementById("cloudState"); if (el) el.textContent = t; }
+
+  async function initCloud() {
+    if (!ART) return;
+    try {
+      const [api, user] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
+      if (!api || !user) { setCloudState("Rapports gardés seulement dans ce navigateur (connecte-toi à Claude pour les garder dans ton compte)."); return; }
+      const base = "data/users/" + (await user.id());
+      setCloudState("Chargement de ton compte…");
+      const [rs, meta] = await Promise.all([api.collection(base).get(), api.doc(base + "/lists/meta/config").get()]);
+      // Fusion : le plus récent gagne, rien n'est jamais effacé au chargement
+      for (const d of rs.docs) {
+        const r = d.data(); if (!r || !r.id) continue;
+        synced.set(r.id, JSON.stringify(r));
+        const cur = db.reports.find((x) => x.id === r.id);
+        if (!cur) db.reports.push({ ...r, tags: [...(r.tags || [])] });
+        else if ((r.updatedAt || "") > (cur.updatedAt || "")) Object.assign(cur, { ...r, tags: [...(r.tags || [])] });
+      }
+      if (meta.exists) {
+        const m = meta.data();
+        syncedMeta = JSON.stringify(m);
+        if (Array.isArray(m.tags) && m.tags.length) {
+          for (const t of m.tags) { const cur = tagById(t.id); if (cur) Object.assign(cur, t); else db.tags.push({ ...t }); }
+        }
+        if (m.settings) db.settings = Object.assign(db.settings, m.settings, { pinHash: db.settings.pinHash });
+      }
+      cloud = { api, base };
+      store.set(KEY, JSON.stringify(db));
+      applyTheme(); renderTagPicker(); refreshCurrent(); if (currentView === "settings") renderSettings();
+      updateEditHint(); checkReminder();
+      pushCloud(); // envoie ce qui n'était que dans ce navigateur
+    } catch (e) { console.error(e); setCloudState("⚠️ Compte injoignable : rapports gardés dans ce navigateur."); }
+  }
 
   // ---------- Utilitaires ----------
   const $ = (s, r = document) => r.querySelector(s);
@@ -78,7 +140,32 @@
     return btoa("rapports:" + s);
   }
 
-  function download(name, content, type) {
+  function ask(msg, { ok = "OK", cancel = "Annuler", danger = false } = {}) {
+    return new Promise((res) => {
+      const d = $("#askDialog"), okB = $("#askOk"), cB = $("#askCancel");
+      $("#askMsg").textContent = msg;
+      okB.textContent = ok; cB.textContent = cancel;
+      okB.className = "btn " + (danger ? "danger solid" : "primary");
+      const done = (v) => { d.close(); res(v); };
+      okB.onclick = () => done(true);
+      cB.onclick = () => done(false);
+      d.oncancel = (e) => { e.preventDefault(); done(false); };
+      d.showModal();
+    });
+  }
+
+  let dlNS = null;
+  if (ART) window.claude.use("downloads").then((x) => { dlNS = x; }).catch(() => {});
+  async function download(name, content, type) {
+    if (ART) {
+      if (dlNS) {
+        try { await dlNS.save({ filename: name, data: content }); toast("Fichier enregistré ✓"); return true; }
+        catch (e) { if (e?.code === "declined") { toast("Téléchargement annulé"); return false; } }
+      }
+      try { await navigator.clipboard.writeText(content); toast("Téléchargement indisponible : contenu copié"); }
+      catch { toast("Export indisponible ici"); }
+      return false;
+    }
     const blob = new Blob([content], { type });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -91,8 +178,9 @@
   // ---------- Thème ----------
   function applyTheme() {
     const t = db.settings.theme;
-    if (t === "auto") document.documentElement.removeAttribute("data-theme");
-    else document.documentElement.setAttribute("data-theme", t);
+    const el = document.documentElement;
+    if (t === "auto") { if (el.dataset.mine) { el.removeAttribute("data-theme"); delete el.dataset.mine; } }
+    else { el.setAttribute("data-theme", t); el.dataset.mine = "1"; }
   }
 
   // ---------- Navigation ----------
@@ -166,8 +254,8 @@
   $("#insertTime").addEventListener("click", () => { const d = new Date(); insertAtCursor(`${lineStart()}${pad(d.getHours())}h${pad(d.getMinutes())} — `); });
   $("#insertBullet").addEventListener("click", () => insertAtCursor(`${lineStart()}- `));
   $("#insertTask").addEventListener("click", () => insertAtCursor(`${lineStart()}☐ `));
-  $("#insertTemplate").addEventListener("click", () => {
-    if (f.content.value.trim() && !confirm("Ajouter le modèle à la suite du texte ?")) return;
+  $("#insertTemplate").addEventListener("click", async () => {
+    if (f.content.value.trim() && !(await ask("Ajouter le modèle à la suite du texte ?", { ok: "Ajouter" }))) return;
     insertAtCursor((f.content.value.trim() ? "\n\n" : "") + db.settings.template);
   });
 
@@ -275,15 +363,15 @@
     checkReminder();
   });
 
-  $("#resetBtn").addEventListener("click", () => {
-    if ((f.content.value.trim() || f.title.value.trim()) && !confirm("Effacer le formulaire en cours ?")) return;
+  $("#resetBtn").addEventListener("click", async () => {
+    if ((f.content.value.trim() || f.title.value.trim()) && !(await ask("Effacer le formulaire en cours ?", { ok: "Effacer", danger: true }))) return;
     resetForm();
   });
 
   $("#deleteBtn").addEventListener("click", () => deleteReport(editing, () => resetForm()));
 
-  function deleteReport(id, after) {
-    if (!id || !confirm("Supprimer définitivement ce rapport ?")) return;
+  async function deleteReport(id, after) {
+    if (!id || !(await ask("Supprimer définitivement ce rapport ?", { ok: "Supprimer", danger: true }))) return;
     const idx = db.reports.findIndex((x) => x.id === id);
     if (idx < 0) return;
     const [removed] = db.reports.splice(idx, 1);
@@ -381,9 +469,9 @@
     const tags = (r.tags || []).map(tagById).filter(Boolean).map((t) => "#" + t.name).join(" ");
     const text = `${fmtLong(r.date)}${r.title ? " — " + r.title : ""}\n${tags ? tags + "\n" : ""}\n${r.content}`;
     try {
-      if (navigator.share) await navigator.share({ title: r.title || "Rapport", text });
-      else { await navigator.clipboard.writeText(text); toast("Copié dans le presse-papiers"); }
-    } catch {}
+      if (navigator.share && !ART) { await navigator.share({ title: r.title || "Rapport", text }); return; }
+    } catch (e) { if (e?.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(text); toast("Copié : colle-le où tu veux"); } catch { toast("Copie impossible"); }
   });
 
   function refreshCurrent() {
@@ -604,13 +692,13 @@
     if (e.target.dataset.act === "name") t.name = e.target.value.trim() || t.name;
     persist(); renderTagPicker();
   });
-  $("#tagManager").addEventListener("click", (e) => {
+  $("#tagManager").addEventListener("click", async (e) => {
     const b = e.target.closest("button"); if (!b) return;
     const row = b.closest(".tag-row"); const t = tagById(row.dataset.id);
     if (b.dataset.act === "special") { t.special = !t.special; }
     if (b.dataset.act === "del") {
       const used = db.reports.filter((r) => r.tags?.includes(t.id)).length;
-      if (!confirm(`Supprimer l'étiquette « ${t.name} » ?${used ? ` Elle sera retirée de ${plural(used, "rapport")}.` : ""}`)) return;
+      if (!(await ask(`Supprimer l'étiquette « ${t.name} » ?${used ? ` Elle sera retirée de ${plural(used, "rapport")}.` : ""}`, { ok: "Supprimer", danger: true }))) return;
       db.tags = db.tags.filter((x) => x.id !== t.id);
       db.reports.forEach((r) => { r.tags = (r.tags || []).filter((x) => x !== t.id); });
       selTags.delete(t.id); filterTags.delete(t.id);
@@ -633,9 +721,9 @@
 
   // Exports
   const stamp = () => today();
-  $("#exportJson").addEventListener("click", () => {
-    download(`rapports-sauvegarde-${stamp()}.json`, JSON.stringify({ app: "mes-rapports", version: 1, exportedAt: new Date().toISOString(), ...db, settings: { ...db.settings, pinHash: null } }, null, 2), "application/json");
-    db.settings.lastBackup = new Date().toISOString(); persist(); renderSettings();
+  $("#exportJson").addEventListener("click", async () => {
+    const okSaved = await download(`rapports-sauvegarde-${stamp()}.json`, JSON.stringify({ app: "mes-rapports", version: 1, exportedAt: new Date().toISOString(), ...db, settings: { ...db.settings, pinHash: null } }, null, 2), "application/json");
+    if (okSaved !== false) { db.settings.lastBackup = new Date().toISOString(); persist(); renderSettings(); }
   });
   const sortedReports = () => [...db.reports].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
   $("#exportMd").addEventListener("click", () => {
@@ -682,7 +770,8 @@
     const file = e.target.files[0]; if (!file) return;
     try {
       const d = JSON.parse(await file.text());
-      const replace = confirm(`Ce fichier contient ${plural(d.reports?.length || 0, "rapport")}.\n\nOK = remplacer tout\nAnnuler = fusionner avec l'existant`);
+      if (!Array.isArray(d.reports)) throw new Error("Fichier invalide");
+      const replace = await ask(`Ce fichier contient ${plural(d.reports.length, "rapport")}. Remplacer tous tes rapports actuels, ou les fusionner avec ceux du fichier ?`, { ok: "Tout remplacer", cancel: "Fusionner", danger: true });
       const n = importData(d, replace ? "replace" : "merge");
       persist(); renderTagPicker(); renderSettings();
       toast(replace ? `${plural(n, "rapport")} restauré(s)` : `${plural(n, "nouveau rapport")} ajouté(s)`);
@@ -732,9 +821,9 @@
   });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") lock(); else checkReminder(); });
 
-  $("#wipeAll").addEventListener("click", () => {
-    if (!confirm("Effacer TOUS les rapports et réglages ? Cette action est irréversible.")) return;
-    if (prompt('Tape « EFFACER » pour confirmer') !== "EFFACER") return;
+  $("#wipeAll").addEventListener("click", async () => {
+    if (!(await ask("Effacer TOUS les rapports et réglages ? Cette action est irréversible.", { ok: "Continuer", danger: true }))) return;
+    if (!(await ask("Dernière confirmation : tout sera perdu définitivement. Pense à faire une sauvegarde avant.", { ok: "Tout effacer", danger: true }))) return;
     db = { reports: [], tags: structuredClone(DEFAULT_TAGS), settings: defaultSettings() };
     persist(); store.del(DRAFT_KEY); applyTheme(); resetForm(); renderSettings(); toast("Tout a été effacé");
   });
@@ -777,8 +866,24 @@
   const v = new URLSearchParams(location.search).get("view");
   if (v && TITLES[v]) show(v);
 
+  // Version lien claude.ai : on masque ce qui n'y marche pas, et on garde les rapports dans le compte
+  if (ART) {
+    ["#exportPdf", "#syncCard", "#installCard"].forEach((s) => { const el = $(s); if (el) el.hidden = true; });
+    $("#cloudCard").hidden = false;
+    // Si la page se recharge (nouvelle version), le formulaire en cours est remis en place
+    const hot = window.claude.hot;
+    hot?.snapshot?.(() => ({ editing, form: formData() }));
+    hot?.ready?.((d) => {
+      if (d?.form && (d.form.content || d.form.title)) {
+        if (d.editing && db.reports.some((r) => r.id === d.editing)) { editing = d.editing; $("#deleteBtn").hidden = false; $("#saveBtn").textContent = "Mettre à jour"; }
+        fillForm(d.form); updateEditHint();
+      }
+    });
+    setTimeout(initCloud, 0);
+  }
+
   // Mode hors connexion
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  if (!ART && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
 })();
