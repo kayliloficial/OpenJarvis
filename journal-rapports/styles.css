@@ -298,6 +298,18 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
 }
 
 /* Impression / PDF */
+/* ---------- Finitions ---------- */
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+.result-row { justify-content: space-between; align-items: center; margin: 6px 0 10px; }
+.result-row .result-count { margin: 0 4px; }
+.carry-btn { margin-top: 10px; width: 100%; min-height: 44px; border-radius: var(--r-sm); border: 1.5px dashed color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-weight: 600; font-size: 14px; cursor: pointer; }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast-action { background: none; border: none; color: color-mix(in srgb, var(--accent) 70%, var(--bg)); font-weight: 700; font-size: 15px; padding: 4px 2px; min-height: 32px; cursor: pointer; }
+.toast.show { pointer-events: auto; }
+.toast { pointer-events: none; }
+#summaryText { min-height: 260px; font-size: 15px; }
+
 /* ---------- Personnalisation ---------- */
 body.density-compact { --pad: 12px; --gap: 7px; }
 body.density-airy { --pad: 21px; --gap: 15px; }

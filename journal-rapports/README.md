@@ -8,10 +8,15 @@ Journal de rapports quotidiens, pensé d'abord pour l'iPhone. Il fonctionne hors
 - Ressenti du jour (emoji), heures travaillées, lieu, favori ⭐
 - Boutons d'insertion : heure, puce, tâche ☐ (on la coche en touchant le rapport), **modèle** personnalisable
 - Les listes continuent automatiquement à chaque retour à la ligne, **brouillon enregistré automatiquement**
-- **Recherche** dans tout le texte, avec surlignage, filtres par étiquettes, favoris et période, et choix du tri
+- **Recherche** dans tout le texte, insensible aux accents (« reunion » trouve « Réunion »), avec surlignage, filtres par étiquettes, favoris et période, et choix du tri
 - **Calendrier** avec des pastilles de couleur, qu'on fait défiler d'un geste du doigt
 - **Statistiques** : série de jours 🔥, heures du mois, mots écrits, graphique par semaine, ressenti sur 30 jours
 - Partager un rapport (feuille de partage iOS), le dupliquer ou le modifier
+- **Reprise des tâches** : les ☐ non cochées du dernier rapport sont proposées en un geste
+- **Résumé** prêt à envoyer (chef, client, bilan) de n'importe quelle sélection, avec total d'heures
+- **Annuler** une suppression pendant 5 secondes
+- Alerte si la mémoire du téléphone est pleine, avis quand une nouvelle version est disponible
+- Accessibilité : navigation au clavier, lecteurs d'écran (VoiceOver), mouvements réduits
 - **Exports** : sauvegarde JSON (avec restauration ou fusion), Markdown, CSV pour Excel, impression et PDF
 - Rappel quotidien, verrouillage par code à 4 chiffres
 - 🎨 **Personnalisation complète** (Réglages) : 9 thèmes prêts, couleur principale et couleurs du fond, mode clair, sombre ou automatique, décor du fond (dégradé, points, lignes), style des cartes, police (système, arrondie, classique, machine à écrire, manuscrite), taille du texte, arrondi des coins, espacement, animations, vibrations, choix des champs affichés, emojis du ressenti, icônes du bas, écran d'ouverture, premier jour de la semaine, nom de l'appli, salutation avec ton prénom, et copie ou collage d'un thème
@@ -34,3 +39,10 @@ Journal de rapports quotidiens, pensé d'abord pour l'iPhone. Il fonctionne hors
 3. L'appli s'ouvre en plein écran et marche sans réseau.
 
 > Les données restent sur l'appareil (stockage local). Pense à faire une **sauvegarde JSON** de temps en temps (Réglages).
+
+## Tests
+```bash
+npm install && npx playwright install chromium   # une seule fois
+npm test
+```
+16 scénarios couvrent l'écriture, les étiquettes, la reprise des tâches, la recherche, le résumé, l'annulation, la personnalisation, le calendrier, les statistiques et le mode hors connexion, sur un iPhone simulé.

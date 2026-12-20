@@ -1,5 +1,5 @@
 // Service worker : met l'appli en cache pour qu'elle marche sans réseau.
-const CACHE = "rapports-v1";
+const CACHE = "rapports-v2";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
   "./icons/icon.svg", "./icons/icon-180.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 

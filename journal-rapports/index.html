@@ -85,6 +85,7 @@
           </div>
           <textarea id="fContent" rows="8" placeholder="Décris ta journée… (astuce : appuie sur le micro du clavier pour dicter)"></textarea>
           <div class="meta-line"><span id="wordCount">0 mot</span><span id="draftState"></span></div>
+          <button type="button" class="carry-btn" id="carryBtn" hidden></button>
         </div>
 
         <label class="switch-line" data-field="showPinned">
@@ -121,7 +122,10 @@
           <option value="year">Cette année</option>
         </select>
       </div>
-      <p class="result-count" id="resultCount"></p>
+      <div class="row result-row">
+        <p class="result-count" id="resultCount"></p>
+        <button type="button" class="link-btn" id="summaryBtn" hidden>📋 Résumé de cette sélection</button>
+      </div>
       <div id="reportList" class="report-list"></div>
     </section>
 
@@ -392,6 +396,20 @@
       <p class="error" id="unlockError"></p>
     </div>
   </div>
+
+  <dialog id="summaryDialog" class="sheet">
+    <div class="sheet-inner">
+      <div class="sheet-grip"></div>
+      <h2 class="read-title">Résumé</h2>
+      <p class="muted">Prêt à envoyer par mail ou message. Tu peux le modifier avant de le copier.</p>
+      <textarea id="summaryText" rows="14" aria-label="Texte du résumé"></textarea>
+      <div class="actions">
+        <button class="btn ghost" id="summaryDownload">Télécharger (.txt)</button>
+        <button class="btn primary" id="summaryCopy">Copier</button>
+      </div>
+      <button class="btn ghost full" id="summaryClose">Fermer</button>
+    </div>
+  </dialog>
 
   <dialog id="askDialog" class="sheet ask">
     <div class="sheet-inner">

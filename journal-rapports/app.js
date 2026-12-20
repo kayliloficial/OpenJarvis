@@ -8,7 +8,16 @@
   const mem = {};
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch { mem[k] = v; } },
+    set(k, v) {
+      try { localStorage.setItem(k, v); }
+      catch (e) {
+        mem[k] = v;
+        if (e?.name === "QuotaExceededError" && !store.warned) {
+          store.warned = true;
+          setTimeout(() => toast("⚠️ Mémoire pleine : fais une sauvegarde (Réglages) avant de continuer", 6000), 0);
+        }
+      }
+    },
     del(k) { try { localStorage.removeItem(k); } catch { delete mem[k]; } },
   };
 
@@ -157,13 +166,25 @@
   const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
   const haptic = () => { if (!cust().haptics) return; try { navigator.vibrate?.(10); } catch {} };
 
-  function toast(msg) {
+  function toast(msg, ms = 2200, action) {
     const t = $("#toast");
     t.textContent = msg;
+    if (action) {
+      const b = document.createElement("button");
+      b.className = "toast-action"; b.textContent = action.label;
+      b.onclick = () => { t.classList.remove("show"); action.run(); };
+      t.appendChild(b);
+      ms = Math.max(ms, 5000);
+    }
     t.classList.add("show");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+    toast._t = setTimeout(() => t.classList.remove("show"), ms);
   }
+  // Recherche insensible aux accents et à la casse (é = e, ç = c…)
+  const norm = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const ACCENTS = { a: "aàâäáã", e: "eéèêë", i: "iîïí", o: "oôöóõ", u: "uùûüú", c: "cç", y: "yÿ", n: "nñ" };
+  const fuzzyRe = (q) => new RegExp("(" + [...norm(q)].map((ch) =>
+    ACCENTS[ch] ? `[${ACCENTS[ch]}${ACCENTS[ch].toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("") + ")", "gi");
 
   async function sha(s) {
     if (crypto?.subtle) {
@@ -222,7 +243,11 @@
   function show(view) {
     currentView = view;
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
-    $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+    $$(".tab").forEach((t) => {
+      const on = t.dataset.view === view;
+      t.classList.toggle("active", on);
+      if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+    });
     $("#viewTitle").textContent = TITLES[view];
     window.scrollTo({ top: 0 });
     if (view === "list") renderList();
@@ -243,7 +268,7 @@
 
   function renderTagPicker() {
     f.tags.innerHTML = db.tags.map((t) =>
-      `<button type="button" class="tag ${t.special ? "special" : ""} ${selTags.has(t.id) ? "on" : ""}" style="--c:${esc(t.color)}" data-id="${esc(t.id)}">${esc(t.name)}</button>`
+      `<button type="button" class="tag ${t.special ? "special" : ""} ${selTags.has(t.id) ? "on" : ""}" aria-pressed="${selTags.has(t.id)}" style="--c:${esc(t.color)}" data-id="${esc(t.id)}">${esc(t.name)}</button>`
     ).join("");
   }
   f.tags.addEventListener("click", (e) => {
@@ -252,10 +277,11 @@
     const id = b.dataset.id;
     selTags.has(id) ? selTags.delete(id) : selTags.add(id);
     b.classList.toggle("on");
+    b.setAttribute("aria-pressed", selTags.has(id));
     saveDraft();
   });
 
-  function renderMood() { $$("button", f.mood).forEach((b) => b.classList.toggle("on", +b.dataset.mood === selMood)); }
+  function renderMood() { $$("button", f.mood).forEach((b) => { const on = +b.dataset.mood === selMood; b.classList.toggle("on", on); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", on); }); }
   f.mood.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     haptic();
@@ -266,7 +292,7 @@
 
   $$(".date-shortcuts .chip-btn").forEach((b) => b.addEventListener("click", () => {
     const d = new Date(); d.setDate(d.getDate() + Number(b.dataset.shift));
-    f.date.value = toISO(d); saveDraft();
+    f.date.value = toISO(d); saveDraft(); updateEditHint();
   }));
 
   function autoGrow() {
@@ -312,6 +338,7 @@
   });
 
   f.content.addEventListener("input", () => { autoGrow(); updateCount(); saveDraft(); });
+  f.content.addEventListener("change", updateCarry);
   [f.date, f.title, f.hours, f.place, f.pinned].forEach((el) => el.addEventListener("input", saveDraft));
 
   function formData() {
@@ -365,8 +392,31 @@
     if (editing) { h.hidden = false; h.textContent = "Modification d'un rapport existant."; }
     else if (existing.length) { h.hidden = false; h.textContent = `Il existe déjà ${plural(existing.length, "rapport")} pour cette date. Celui-ci sera ajouté en plus.`; }
     else h.hidden = true;
+    updateCarry();
   }
   f.date.addEventListener("change", updateEditHint);
+
+  // Reprendre les tâches non cochées du dernier rapport précédent
+  function pendingTasks() {
+    const d = f.date.value || today();
+    const prev = db.reports.filter((r) => r.date < d && /^☐ /m.test(r.content || ""))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))[0];
+    if (!prev) return null;
+    const tasks = prev.content.split("\n").filter((l) => /^☐ \S/.test(l) && !f.content.value.includes(l));
+    return tasks.length ? { prev, tasks } : null;
+  }
+  function updateCarry() {
+    const b = $("#carryBtn"), p = editing ? null : pendingTasks();
+    b.hidden = !p;
+    if (p) b.textContent = `↪ Reprendre ${plural(p.tasks.length, "tâche")} non faite${p.tasks.length > 1 ? "s" : ""} du ${fmtShort(p.prev.date)}`;
+  }
+  $("#carryBtn").addEventListener("click", () => {
+    const p = pendingTasks(); if (!p) return;
+    const v = f.content.value.replace(/\s+$/, "");
+    f.content.value = (v ? v + "\n\n" : "") + "⏳ Reporté :\n" + p.tasks.join("\n") + "\n";
+    autoGrow(); updateCount(); saveDraft(); updateCarry(); haptic();
+    toast("Tâches reprises ✓");
+  });
 
   function editReport(id) {
     const r = db.reports.find((x) => x.id === id); if (!r) return;
@@ -410,18 +460,19 @@
     if (idx < 0) return;
     const [removed] = db.reports.splice(idx, 1);
     persist();
-    toast("Rapport supprimé");
-    lastDeleted = removed;
     after?.();
+    toast("Rapport supprimé", 5000, { label: "Annuler", run: () => {
+      db.reports.splice(Math.min(idx, db.reports.length), 0, removed);
+      persist(); refreshCurrent(); updateEditHint(); renderGreeting();
+      toast("Rapport restauré ✓");
+    } });
   }
-  let lastDeleted = null;
 
   // ---------- Carte de rapport ----------
   function highlight(text, q) {
     const safe = esc(text);
     if (!q) return safe;
-    const re = new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
-    return safe.replace(re, "<mark>$1</mark>");
+    return safe.replace(fuzzyRe(esc(q)), "<mark>$1</mark>");
   }
   function reportCard(r, q = "") {
     const tags = (r.tags || []).map(tagById).filter(Boolean);
@@ -547,7 +598,7 @@
   function renderList() {
     renderFilterBar();
     const q = $("#search").value.trim();
-    const ql = q.toLowerCase();
+    const ql = norm(q);
     const range = $("#rangeSel").value;
     const sort = $("#sortSel").value;
     let list = db.reports.filter((r) => {
@@ -556,7 +607,7 @@
       if (!inRange(r.date, range)) return false;
       if (ql) {
         const tagNames = (r.tags || []).map(tagById).filter(Boolean).map((t) => t.name).join(" ");
-        const hay = `${r.title} ${r.content} ${r.place} ${tagNames}`.toLowerCase();
+        const hay = norm(`${r.title} ${r.content} ${r.place} ${tagNames}`);
         if (!hay.includes(ql)) return false;
       }
       return true;
@@ -569,6 +620,8 @@
     // Les favoris en premier quand on trie par date décroissante sans recherche
     if (sort === "date-desc" && !ql) list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
 
+    shownList = list;
+    $("#summaryBtn").hidden = !list.length;
     $("#resultCount").textContent = db.reports.length ? plural(list.length, "rapport") + (list.length !== db.reports.length ? ` sur ${db.reports.length}` : "") : "";
     const el = $("#reportList");
     if (!list.length) {
@@ -578,6 +631,33 @@
     } else el.innerHTML = list.map((r) => reportCard(r, q)).join("");
     bindCards(el);
   }
+
+  // ---------- Résumé (pour un chef, un client, un bilan) ----------
+  let shownList = [];
+  function buildSummary(list) {
+    const rs = [...list].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+    if (!rs.length) return "";
+    const hours = rs.reduce((s, r) => s + (r.hours || 0), 0);
+    const first = rs[0].date, last = rs[rs.length - 1].date;
+    const head = `Résumé du ${fmtLong(first)}${first !== last ? " au " + fmtLong(last) : ""}\n` +
+      `${plural(rs.length, "rapport")}${hours ? ` · ${Math.round(hours * 100) / 100} h travaillées` : ""}\n`;
+    const body = rs.map((r) => {
+      const tags = (r.tags || []).map(tagById).filter(Boolean).map((t) => "#" + t.name.replace(/\s+/g, "")).join(" ");
+      const meta = [r.hours != null ? r.hours + " h" : "", r.place, tags].filter(Boolean).join(" · ");
+      return `\n■ ${fmtLong(r.date)}${r.title ? " — " + r.title : ""}${meta ? "\n" + meta : ""}${r.content ? "\n" + r.content : ""}`;
+    }).join("\n");
+    return head + body + "\n";
+  }
+  $("#summaryBtn").addEventListener("click", () => {
+    $("#summaryText").value = buildSummary(shownList);
+    $("#summaryDialog").showModal();
+  });
+  $("#summaryCopy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#summaryText").value); toast("Résumé copié ✓"); }
+    catch { $("#summaryText").select(); toast("Sélectionné : copie-le avec le menu"); }
+  });
+  $("#summaryDownload").addEventListener("click", () => download(`resume-${today()}.txt`, $("#summaryText").value, "text/plain"));
+  $("#summaryClose").addEventListener("click", () => $("#summaryDialog").close());
 
   // ---------- Calendrier ----------
   let calMonth = new Date(); calMonth.setDate(1);
@@ -1037,6 +1117,14 @@
 
   // Mode hors connexion
   if (!ART && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register("sw.js").then((reg) => {
+      reg.addEventListener("updatefound", () => {
+        const w = reg.installing;
+        w?.addEventListener("statechange", () => {
+          if (w.state === "installed" && navigator.serviceWorker.controller)
+            toast("Nouvelle version disponible", 8000, { label: "Recharger", run: () => location.reload() });
+        });
+      });
+    }).catch(() => {});
   }
 })();

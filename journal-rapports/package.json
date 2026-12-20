@@ -1,0 +1,13 @@
+{
+  "name": "mes-rapports",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Journal de rapports quotidiens, optimisé iPhone, hors connexion.",
+  "scripts": {
+    "start": "python3 server.py",
+    "test": "node tests/e2e.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.49.1"
+  }
+}
