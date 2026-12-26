@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MailScope</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">MailScope</a>
+  <nav id="actions" hidden>
+    <button type="button" id="json">Exporter en JSON</button>
+    <button type="button" id="print">Imprimer / PDF</button>
+  </nav>
+</header>
+<main>
+  <section class="search">
+    <h1>Que sait Internet de ton adresse&nbsp;?</h1>
+    <form id="form" novalidate>
+      <label for="email">Adresse mail</label>
+      <div class="field">
+        <input id="email" type="email" autocomplete="email" spellcheck="false" placeholder="prenom.nom@exemple.fr" required autofocus>
+        <button id="go">Analyser</button>
+      </div>
+      <p id="error" role="alert"></p>
+      <p class="note">L'adresse est envoyée aux sources publiques interrogées. Rien n'est enregistré ici.</p>
+    </form>
+  </section>
+
+  <div id="report" hidden>
+    <section class="head">
+      <img id="avatar" alt="Avatar public associé à l'adresse" hidden>
+      <div class="who"><h2 id="who"></h2><p id="progress" role="status"></p></div>
+      <div class="score"><strong id="score">…</strong><span id="level">Analyse en cours</span></div>
+      <div class="bar"><i id="bar"></i></div>
+    </section>
+    <p id="failed" class="failed" hidden></p>
+
+    <div class="cols" id="synth" hidden>
+      <section><h3>Ce qui compte dans le score</h3><ul id="reasons" class="reasons"></ul></section>
+      <section><h3>À faire maintenant</h3><ol id="advice"></ol></section>
+    </div>
+
+    <section id="breachbox" hidden>
+      <h3 id="breachtitle"></h3>
+      <div id="years" class="years"></div>
+      <div id="breaches"></div>
+    </section>
+
+    <section><h3>Sources interrogées</h3><div id="sources"></div></section>
+
+    <section id="handlebox" hidden>
+      <h3>Pseudos sur d'autres sites</h3>
+      <p class="note">Un même pseudo peut appartenir à quelqu'un d'autre. Ce sont des pistes à vérifier, elles ne comptent pas dans le score.</p>
+      <div id="handles"></div>
+    </section>
+  </div>
+
+  <section class="pwd">
+    <h3>Un mot de passe a-t-il fuité&nbsp;?</h3>
+    <form id="pform">
+      <label for="pass">Mot de passe à tester</label>
+      <div class="field small">
+        <input id="pass" type="password" autocomplete="off" required>
+        <button>Vérifier</button>
+      </div>
+      <p id="presult" role="status"></p>
+      <p class="note">Il ne quitte pas ton navigateur&nbsp;: seuls les 5 premiers caractères de son empreinte sont envoyés à Pwned Passwords.</p>
+    </form>
+  </section>
+</main>
+</body>
+</html>
