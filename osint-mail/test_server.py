@@ -81,6 +81,15 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(states["xon"], "error", answer)
             self.assertEqual(states["leakcheck"], "error", answer)
 
+    def test_rdap(self):
+        data = {"events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}],
+                "entities": [{"roles": ["registrar"],
+                              "vcardArray": ["vcard", [["fn", {}, "text", "MarkMonitor"]]]}]}
+        with mock.patch.object(server, "fetch", lambda *a: (200, json.dumps(data).encode(), "")):
+            out = server.src_rdap(MAIL)
+        self.assertIn(["Création", "1995-08-14"], out["facts"])
+        self.assertIn(["Bureau d'enregistrement", "MarkMonitor"], out["facts"])
+
     def test_helpers(self):
         self.assertEqual(server.normalise("J.Doe+x@googlemail.com"), "jdoe@gmail.com")
         self.assertEqual(server.normalise("j.doe@example.com"), "j.doe@example.com")

@@ -89,6 +89,8 @@ def get_json(url: str, headers: dict | None = None, absent: tuple = (404,)):
         return None
     if code == 429:
         raise SourceError("limite de requêtes atteinte, réessaie dans quelques minutes")
+    if code == 403:
+        raise SourceError("accès refusé ou quota atteint, réessaie plus tard")
     if code != 200:
         raise SourceError(f"réponse HTTP {code}")
     try:
