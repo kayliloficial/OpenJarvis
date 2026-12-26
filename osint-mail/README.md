@@ -7,7 +7,7 @@ cd osint-mail
 python3 server.py        # Windows : py server.py
 ```
 
-Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Le serveur n'écoute que sur ta machine.
+Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Par défaut, le serveur n'écoute que sur ta machine.
 
 | Recherche | Sources |
 |---|---|
@@ -25,3 +25,9 @@ Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Le serveur n'écoute que sur 
 - À utiliser sur tes propres adresses ou avec l'accord de la personne.
 
 Tests : `python3 -m unittest test_server.py`
+
+## En ligne
+
+`MAILSCOPE_PASSWORD=... python3 server.py --online` écoute sur toutes les interfaces, sur le
+port `PORT`. Le mot de passe (12 caractères minimum) est obligatoire, l'identifiant est libre.
+À placer derrière HTTPS. `render.yaml` décrit le déploiement sur Render.

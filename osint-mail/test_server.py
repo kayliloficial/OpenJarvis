@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import threading
@@ -125,6 +126,23 @@ class HttpTest(unittest.TestCase):
             code, out = self.req("POST", "/api/scan", json.dumps({"email": MAIL}), js)
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(out.splitlines()[-1])["type"], "done")
+
+    def test_online_needs_password(self):
+        def auth(pw):
+            return {"Authorization": "Basic " + base64.b64encode(f"moi:{pw}".encode()).decode()}
+        js = {"Content-Type": "application/json", "Host": "x.test"}
+        with (mock.patch.object(server.Handler, "password", "un-long-secret"),
+              mock.patch.object(server.time, "sleep"), mock.patch.object(server, "fetch", fake)):
+            self.assertEqual(self.req("GET", "/healthz")[0], 200)
+            for h in ({}, auth("faux"), auth(""), {"Authorization": "Bearer x"},
+                      {"Authorization": "Basic x"}):
+                self.assertEqual(self.req("GET", "/", headers=h)[0], 401)
+            self.assertEqual(self.req("POST", "/api/scan", "{}", js)[0], 401)
+            ok = {**js, **auth("un-long-secret")}
+            self.assertEqual(self.req("GET", "/", headers=ok)[0], 200)
+            body = json.dumps({"email": MAIL})
+            self.assertEqual(self.req("POST", "/api/scan", body, {**ok, "Origin": "https://x.test"})[0], 200)
+            self.assertEqual(self.req("POST", "/api/scan", body, {**ok, "Origin": "https://evil.test"})[0], 403)
 
 
 if __name__ == "__main__":

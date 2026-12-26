@@ -1,0 +1,14 @@
+# MailScope en ligne sur Render (offre gratuite), protégé par mot de passe.
+services:
+  - type: web
+    name: mailscope
+    runtime: python
+    plan: free
+    rootDir: osint-mail
+    branch: claude/busy-faraday-i7uhth
+    buildCommand: "true"
+    startCommand: python3 server.py --online
+    healthCheckPath: /healthz
+    envVars:
+      - key: MAILSCOPE_PASSWORD
+        generateValue: true

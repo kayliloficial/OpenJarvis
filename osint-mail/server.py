@@ -9,11 +9,13 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -603,17 +605,43 @@ class Handler(BaseHTTPRequestHandler):
     files = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
              "/style.css": ("style.css", "text/css")}
 
+    password = ""  # défini uniquement quand le site est en ligne
+
     def log_message(self, *args):  # aucune adresse ni requête dans les journaux
         pass
 
     def allowed(self) -> bool:
         """Bloque les autres sites web qui viseraient ce serveur local."""
+        if self.password:
+            origin = self.headers.get("Origin")
+            return origin is None or origin == f"https://{self.headers.get('Host')}"
         port = self.server.server_address[1]
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
         return self.headers.get("Host") in hosts and (
             origin is None or origin in {f"http://{h}" for h in hosts}
         )
+
+    def logged_in(self) -> bool:
+        """Mot de passe demandé par le navigateur (HTTP Basic), en ligne seulement."""
+        if not self.password:
+            return True
+        given = b""
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() == "basic":
+            try:
+                given = base64.b64decode(token).partition(b":")[2]
+            except ValueError:
+                pass
+        if hmac.compare_digest(given, self.password.encode()):
+            return True
+        if given:
+            time.sleep(1)  # freine les essais en série
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="MailScope", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
 
     def send(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
@@ -634,6 +662,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps({"error": message}).encode(), "application/json")
 
     def do_GET(self):
+        if self.path == "/healthz":
+            return self.send(200, b"ok", "text/plain")
+        if not self.logged_in():
+            return None
         if not self.allowed():
             return self.fail(403, "Accès refusé")
         if self.path in self.files:
@@ -653,6 +685,8 @@ class Handler(BaseHTTPRequestHandler):
         self.fail(404, "Page introuvable")
 
     def do_POST(self):
+        if not self.logged_in():
+            return None
         if not self.allowed() or self.path != "/api/scan":
             return self.fail(403, "Accès refusé")
         if self.headers.get("Content-Type") != "application/json":
@@ -682,8 +716,15 @@ def main():
     ap = argparse.ArgumentParser(description="MailScope, OSINT local par adresse mail")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--online", action="store_true",
+                    help="écoute sur Internet, MAILSCOPE_PASSWORD obligatoire")
     args = ap.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    if args.online:
+        Handler.password = os.environ.get("MAILSCOPE_PASSWORD", "")
+        if len(Handler.password) < 12:
+            ap.error("--online exige MAILSCOPE_PASSWORD (12 caractères minimum)")
+        args.port, args.no_browser = int(os.environ.get("PORT", args.port)), True
+    server = ThreadingHTTPServer(("0.0.0.0" if args.online else "127.0.0.1", args.port), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{args.port}"
     print(f"MailScope est prêt : {url}  (Ctrl+C pour arrêter)")
