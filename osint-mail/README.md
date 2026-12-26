@@ -26,6 +26,13 @@ Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Par défaut, le serveur n'éc
 
 Tests : `python3 -m unittest test_server.py`
 
+## Un seul fichier HTML
+
+`mailscope.html` s'ouvre d'un double-clic, sans Python ni serveur. Le navigateur y interroge
+directement les sources. LeakCheck, Hudson Rock, le serveur de clés Ubuntu, Docker Hub, Codeberg
+et Chess.com ne le permettent pas : ils ne sont disponibles que dans la version Python.
+Après une modification de `static/` ou `standalone/` : `python3 build_html.py`.
+
 ## En ligne
 
 `MAILSCOPE_PASSWORD=... python3 server.py --online` écoute sur toutes les interfaces, sur le

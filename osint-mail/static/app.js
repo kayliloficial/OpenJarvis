@@ -133,6 +133,12 @@ $("form").addEventListener("submit", async (ev) => {
   $("error").textContent = "";
   $("go").disabled = true;
   try {
+    if (window.MailScope) { // version en un seul fichier, sans serveur
+      if (!window.MailScope.valid($("email").value)) throw new Error("Cette adresse mail n'est pas valide.");
+      reset();
+      $("report").scrollIntoView({ behavior: "smooth" });
+      return await window.MailScope.scan($("email").value, onEvent);
+    }
     const res = await fetch("/api/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: $("email").value }) });
     if (!res.ok) throw new Error((await res.json()).error);
     reset();
@@ -148,7 +154,7 @@ $("form").addEventListener("submit", async (ev) => {
     }
     if (!report?.summary) throw new Error("L'analyse s'est interrompue. Relance-la.");
   } catch (e) {
-    $("error").textContent = e instanceof TypeError ? "Le serveur MailScope ne répond pas. Vérifie qu'il tourne toujours dans le terminal." : e.message;
+    $("error").textContent = e instanceof TypeError && !window.MailScope ? "Le serveur MailScope ne répond pas. Vérifie qu'il tourne toujours dans le terminal." : e.message;
   } finally { $("go").disabled = false; }
 });
 
@@ -166,8 +172,8 @@ $("pform").addEventListener("submit", async (ev) => {
   try {
     const raw = await crypto.subtle.digest("SHA-1", new TextEncoder().encode($("pass").value));
     const hex = [...new Uint8Array(raw)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-    const res = await fetch("/api/password/" + hex.slice(0, 5));
-    if (!res.ok) throw new Error((await res.json()).error);
+    const res = window.MailScope ? await window.MailScope.range(hex.slice(0, 5)) : await fetch("/api/password/" + hex.slice(0, 5));
+    if (!res.ok) throw new Error(window.MailScope ? "Pwned Passwords ne répond pas." : (await res.json()).error);
     const hit = (await res.text()).split(/\r?\n/).find((l) => l.startsWith(hex.slice(5) + ":"));
     const n = hit ? +hit.split(":")[1] : 0;
     out.className = n ? "bad" : "ok";

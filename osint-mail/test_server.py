@@ -5,6 +5,7 @@ import threading
 import unittest
 from unittest import mock
 
+import build_html
 import server
 
 MAIL = "jane.doe@example.com"
@@ -90,6 +91,10 @@ class ScanTest(unittest.TestCase):
             out = server.src_rdap(MAIL)
         self.assertIn(["Création", "1995-08-14"], out["facts"])
         self.assertIn(["Bureau d'enregistrement", "MarkMonitor"], out["facts"])
+
+    def test_standalone_is_up_to_date(self):
+        page = (build_html.ROOT / "mailscope.html").read_text(encoding="utf-8")
+        self.assertEqual(page, build_html.build(), "relance python3 build_html.py")
 
     def test_helpers(self):
         self.assertEqual(server.normalise("J.Doe+x@googlemail.com"), "jdoe@gmail.com")
