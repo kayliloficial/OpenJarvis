@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import ssl
 import threading
 import time
@@ -68,10 +69,12 @@ def _ssl_context() -> ssl.SSLContext:
 SSL = _ssl_context()
 
 
-def fetch(url: str, headers: dict | None = None) -> tuple[int, bytes, str]:
-    """GET. Renvoie (code, corps, type) ; lève SourceError si injoignable."""
+def fetch(
+    url: str, headers: dict | None = None, data: bytes | None = None
+) -> tuple[int, bytes, str]:
+    """GET, ou POST avec data. Renvoie (code, corps, type) ; lève SourceError si injoignable."""
     req = urllib.request.Request(
-        url, headers={"User-Agent": "MailScope/1.0", "Accept": "*/*", **(headers or {})}
+        url, data=data, headers={"User-Agent": "MailScope/1.0", "Accept": "*/*", **(headers or {})}
     )
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=SSL) as r:
@@ -251,6 +254,7 @@ def src_gravatar(email: str) -> dict:
         accounts,
         avatar=avatar,
         handles=[user] if user else [],
+        accounts=accounts,
     )
 
 
@@ -282,12 +286,33 @@ def src_github(email: str) -> dict:
     if not items:
         return result("none", "Aucun compte ni commit public")
     total = commits.get("total_count", 0)
+    profile, socials = {}, []
+    if handles:
+        try:
+            root = f"https://api.github.com/users/{quote(handles[0])}"
+            profile = get_json(root, accept) or {}
+            socials = get_json(f"{root}/social_accounts", accept) or []
+        except SourceError:
+            pass  # le compte reste valable sans ces détails
+    twitter = profile.get("twitter_username")
+    shown = [item(s.get("provider", "lien"), s.get("url"), s.get("url")) for s in socials]
+    if twitter and not any("twitter" in s["title"] for s in shown):
+        shown.append(item("twitter", twitter, f"https://x.com/{twitter}"))
     return result(
         "found",
         f"{plural(len(handles), 'compte')}, {plural(total, 'commit public', 'commits publics')}",
-        [("Noms utilisés", ", ".join(sorted(names)[:6]))],
+        [
+            ("Noms utilisés", ", ".join(sorted(names)[:6])),
+            ("Nom affiché", profile.get("name")),
+            ("Lieu", profile.get("location")),
+            ("Entreprise", profile.get("company")),
+            ("Site web", profile.get("blog")),
+            ("Bio", profile.get("bio")),
+            ("Compte créé le", (profile.get("created_at") or "")[:10]),
+        ],
         items,
         handles=handles,
+        accounts=shown,
     )
 
 
@@ -503,6 +528,74 @@ def pick_handles(email: str, linked: list[str]) -> list[tuple[str, bool]]:
     return out
 
 
+# --- Comptes liés à l'adresse --------------------------------------------------
+# Chaque test demande seulement « cette adresse est-elle déjà prise ? », comme le fait
+# le formulaire d'inscription du site. Rien n'est créé et aucun mail n'est envoyé.
+BROWSER = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Accept": "application/json",
+}
+
+
+def ask(url: str, body: dict | None = None, headers: dict | None = None) -> dict:
+    """Réponse JSON d'un site, codes 403 et 404 compris : ils portent l'information."""
+    data = json.dumps(body).encode() if body else None
+    extra = {"Content-Type": "application/json"} if body else {}
+    code, raw, _ = fetch(url, {**BROWSER, **extra, **(headers or {})}, data)
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = None
+    if code == 429 or not isinstance(answer, dict):
+        raise SourceError(f"réponse HTTP {code}")
+    return answer
+
+
+def on_x(email: str):
+    url = "https://api.twitter.com/i/users/email_available.json?"
+    return ask(url + urlencode({"email": email})).get("taken")
+
+
+def on_spotify(email: str):
+    url = "https://spclient.wg.spotify.com/signup/public/v1/account?"
+    status = ask(url + urlencode({"validate": 1, "email": email})).get("status")
+    return {1: False, 20: True}.get(status)
+
+
+def on_firefox(email: str):
+    url = "https://api.accounts.firefox.com/v1/account/status"
+    return ask(url, {"email": email}).get("exists")
+
+
+def on_replit(email: str):
+    origin = {"Origin": "https://replit.com", "X-Requested-With": "XMLHttpRequest"}
+    return ask("https://replit.com/data/user/exists", {"email": email}, origin).get("exists")
+
+
+def on_wordpress(email: str):
+    url = f"https://public-api.wordpress.com/rest/v1.1/users/{quote(email)}/auth-options"
+    answer = ask(url)
+    if "error" not in answer:
+        return True
+    return {"unknown_user": False, "email_login_not_allowed": True}.get(answer["error"])
+
+
+ACCOUNT_SITES = {"X (Twitter)": on_x, "Spotify": on_spotify, "Firefox": on_firefox,
+                 "Replit": on_replit, "WordPress.com": on_wordpress}
+
+
+def check_account(site: str, email: str) -> dict:
+    """Teste d'abord une adresse inventée : si elle est « prise », le site ment."""
+    test = ACCOUNT_SITES[site]
+    try:
+        if test(f"zq{secrets.token_hex(9)}@gmail.com") is not False:
+            return {"site": site, "state": "error"}
+        return {"site": site, "state": {True: "found", False: "none"}.get(test(email), "error")}
+    except Exception:
+        return {"site": site, "state": "error"}
+
+
 # --- Synthèse ----------------------------------------------------------------
 
 
@@ -580,7 +673,8 @@ def scan(email: str):
             return result("error", f"réponse inattendue ({type(e).__name__})")
 
     results: dict[str, dict] = {}
-    with ThreadPoolExecutor(12) as pool:
+    with ThreadPoolExecutor(16) as pool:
+        accounts = [pool.submit(check_account, site, email) for site in ACCOUNT_SITES]
         jobs = {pool.submit(run, fn): sid for sid, _, _, fn in SOURCES}
         for job in as_completed(jobs):
             sid = jobs[job]
@@ -594,6 +688,7 @@ def scan(email: str):
         checks = [pool.submit(check_site, site, h) for h, _ in handles for site in SITES]
         for job in as_completed(checks):
             yield {"type": "profile", **job.result()}
+        yield {"type": "accounts", "rows": [job.result() for job in accounts]}
     yield {"type": "done", **synthesise(results)}
 
 

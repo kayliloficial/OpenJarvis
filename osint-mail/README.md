@@ -15,6 +15,7 @@ Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Par défaut, le serveur n'éc
 | Appareils infectés | Hudson Rock |
 | Présence publique | Gravatar, GitHub, npm, OpenPGP, serveur de clés Ubuntu |
 | Adresse et domaine | DNS (MX, SPF, DMARC), RDAP |
+| Comptes liés | X, Spotify, Firefox, Replit, WordPress.com, plus les sites cités dans les fuites et profils |
 | Pseudos | 11 sites avec une API publique |
 | Mots de passe | Pwned Passwords (seul un préfixe d'empreinte est envoyé) |
 
@@ -29,7 +30,7 @@ Tests : `python3 -m unittest test_server.py`
 ## Un seul fichier HTML
 
 `mailscope.html` s'ouvre d'un double-clic, sans Python ni serveur. Le navigateur y interroge
-directement les sources. LeakCheck, Hudson Rock, le serveur de clés Ubuntu, Docker Hub, Codeberg
+directement les sources. X, Spotify, Firefox, Replit, LeakCheck, Hudson Rock, le serveur de clés Ubuntu, Docker Hub, Codeberg
 et Chess.com ne le permettent pas : ils ne sont disponibles que dans la version Python.
 Après une modification de `static/` ou `standalone/` : `python3 build_html.py`.
 

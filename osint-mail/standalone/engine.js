@@ -103,10 +103,10 @@ window.MailScope = (() => {
     const avatar = blob && /^image\/(png|jpeg|gif|webp)/.test(blob.type) ? await dataUrl(blob) : "";
     const e = d?.entry?.[0];
     if (!e && !avatar) return result("none", "Aucun profil Gravatar");
+    const accounts = (e?.accounts || []).map((a) => item(a.name || a.shortname, a.display, a.url));
     return result("found", e ? "Profil public trouvé" : "Avatar public trouvé",
       [["Nom affiché", e?.displayName], ["Pseudo", e?.preferredUsername], ["Lieu", e?.currentLocation], ["Bio", e?.aboutMe]],
-      (e?.accounts || []).map((a) => item(a.name || a.shortname, a.display, a.url)),
-      { avatar, handles: e?.preferredUsername ? [e.preferredUsername] : [] });
+      accounts, { avatar, accounts, handles: e?.preferredUsername ? [e.preferredUsername] : [] });
   }
   async function github(email) {
     const root = "https://api.github.com/search/";
@@ -122,8 +122,16 @@ window.MailScope = (() => {
     }
     for (const [name, [url, date]] of [...repos].slice(0, 15)) items.push(item(name, "Commit signé avec cette adresse", url, date));
     if (!items.length) return result("none", "Aucun compte ni commit public");
-    return result("found", `${many(handles.length, "compte")}, ${many(commits.total_count, "commit public", "commits publics")}`,
-      [["Noms utilisés", [...names].slice(0, 6).join(", ")]], items, { handles });
+    let p = {}, socials = [];
+    if (handles.length) try {
+      const root2 = "https://api.github.com/users/" + q(handles[0]);
+      [p, socials] = (await Promise.all([json(root2), json(root2 + "/social_accounts")])).map((x, i) => x || (i ? [] : {}));
+    } catch { /* le compte reste valable sans ces détails */ }
+    const shown = socials.map((s) => item(s.provider || "lien", s.url, s.url));
+    if (p.twitter_username && !shown.some((s) => s.title.includes("twitter"))) shown.push(item("twitter", p.twitter_username, "https://x.com/" + p.twitter_username));
+    return result("found", `${many(handles.length, "compte")}, ${many(commits.total_count, "commit public", "commits publics")}`, [
+      ["Noms utilisés", [...names].slice(0, 6).join(", ")], ["Nom affiché", p.name], ["Lieu", p.location], ["Entreprise", p.company],
+      ["Site web", p.blog], ["Bio", p.bio], ["Compte créé le", p.created_at?.slice(0, 10)]], items, { handles, accounts: shown });
   }
   async function npm(email) {
     const d = await json(`https://registry.npmjs.org/-/v1/search?text=${q(email)}&size=100`, []);
@@ -168,6 +176,19 @@ window.MailScope = (() => {
       return { ...row, state: d && present(d) ? "found" : "none" };
     } catch (e) { return { ...row, state: "error", error: e.message }; }
   }
+  // Seul WordPress.com accepte cette question depuis une page HTML.
+  async function onWordpress(email) {
+    const d = await (await get(`https://public-api.wordpress.com/rest/v1.1/users/${q(email)}/auth-options`)).json();
+    return d.error ? { unknown_user: false, email_login_not_allowed: true }[d.error] : true;
+  }
+  async function checkWordpress(email) {
+    let state = "error";
+    try { // adresse inventée d'abord : si elle est « prise », la réponse ne vaut rien
+      if (await onWordpress("zq" + crypto.randomUUID().replaceAll("-", "").slice(0, 18) + "@gmail.com") === false)
+        state = { true: "found", false: "none" }[await onWordpress(email)] || "error";
+    } catch { /* site muet */ }
+    return { type: "accounts", rows: [{ site: "WordPress.com", state }] };
+  }
   function pickHandles(email, linked) {
     const base = split(email)[0].split("+")[0], out = [], seen = new Set();
     const guess = ROLES.has(base) ? [] : [base, base.replaceAll(".", "")];
@@ -204,6 +225,7 @@ window.MailScope = (() => {
   async function scan(raw, onEvent) {
     const email = raw.trim().toLowerCase(), res = {};
     onEvent({ type: "start", email, sources: SOURCES.map(([id, label, source]) => ({ id, label, source })) });
+    const wordpress = checkWordpress(email);
     await Promise.all(SOURCES.map(async ([id, , , fn]) => {
       try { res[id] = await fn(email); }
       catch (e) { res[id] = result("error", e instanceof TypeError ? "réponse inattendue" : e.message); }
@@ -212,6 +234,7 @@ window.MailScope = (() => {
     const handles = pickHandles(email, ["github", "gravatar", "npm"].flatMap((s) => res[s].handles || []));
     onEvent({ type: "handles", handles, total: handles.length * SITES.length });
     await Promise.all(handles.flatMap((h) => SITES.map(async (s) => onEvent(await checkSite(s, h.name)))));
+    onEvent(await wordpress);
     onEvent(synthesise(res));
   }
   const valid = (m) => m.trim().length <= 254 && EMAIL.test(m.trim());

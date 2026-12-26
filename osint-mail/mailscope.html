@@ -42,13 +42,14 @@ a{color:var(--act)}
 .bar{position:absolute;inset:auto 0 0;height:4px}.bar i{display:block;height:100%;width:0;background:var(--act);transition:width .3s}
 .bad{color:var(--bad)}.mid{color:var(--mid)}.ok{color:var(--ok)}
 .failed{border:1px solid var(--mid);border-radius:6px;padding:12px 15px;margin:0 0 28px}
+noscript p{max-width:1000px;margin:20px auto}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:36px}
 ul,ol{margin:0;padding-left:20px}li{margin-bottom:8px}
 .reasons{list-style:none;padding:0}.reasons li{display:flex;gap:14px}.reasons b{min-width:36px;font-variant-numeric:tabular-nums}
 .years{display:flex;align-items:flex-end;gap:4px;height:112px;margin-bottom:18px}
 .years div{flex:1;min-width:0;max-width:60px;display:flex;flex-direction:column;justify-content:flex-end;height:100%;text-align:center;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
 .years i{display:block;background:var(--bad);border-radius:3px 3px 0 0;margin:2px 0 4px}
-#breaches,#sources{border-top:1px solid var(--line)}
+#breaches,#sources,.list{border-top:1px solid var(--line)}
 details,.row{border-bottom:1px solid var(--line)}
 summary,.row{display:grid;grid-template-columns:200px 1fr auto;gap:4px 16px;padding:12px 4px;align-items:baseline}
 summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
@@ -76,6 +77,7 @@ dl{display:grid;grid-template-columns:200px 1fr;gap:6px 16px;margin:0 0 12px}dt{
     <button type="button" id="print">Imprimer / PDF</button>
   </nav>
 </header>
+<noscript><p class="failed">Cet aperçu bloque JavaScript, donc rien ne s'affichera. Télécharge le fichier et ouvre-le dans Chrome, Edge ou Firefox.</p></noscript>
 <main>
   <section class="search">
     <h1>Que sait Internet de ton adresse&nbsp;?</h1>
@@ -98,6 +100,16 @@ dl{display:grid;grid-template-columns:200px 1fr;gap:6px 16px;margin:0 0 12px}dt{
       <div class="bar"><i id="bar"></i></div>
     </section>
     <p id="failed" class="failed" hidden></p>
+
+    <section>
+      <h3>Réseaux et comptes liés à l'adresse</h3>
+      <div id="accounts" class="list"></div>
+      <p id="accnote" class="note"></p>
+    </section>
+    <section>
+      <h3>Identifiants et informations trouvés</h3>
+      <div id="identity"></div>
+    </section>
 
     <div class="cols" id="synth" hidden>
       <section><h3>Ce qui compte dans le score</h3><ul id="reasons" class="reasons"></ul></section>
@@ -238,10 +250,10 @@ window.MailScope = (() => {
     const avatar = blob && /^image\/(png|jpeg|gif|webp)/.test(blob.type) ? await dataUrl(blob) : "";
     const e = d?.entry?.[0];
     if (!e && !avatar) return result("none", "Aucun profil Gravatar");
+    const accounts = (e?.accounts || []).map((a) => item(a.name || a.shortname, a.display, a.url));
     return result("found", e ? "Profil public trouvé" : "Avatar public trouvé",
       [["Nom affiché", e?.displayName], ["Pseudo", e?.preferredUsername], ["Lieu", e?.currentLocation], ["Bio", e?.aboutMe]],
-      (e?.accounts || []).map((a) => item(a.name || a.shortname, a.display, a.url)),
-      { avatar, handles: e?.preferredUsername ? [e.preferredUsername] : [] });
+      accounts, { avatar, accounts, handles: e?.preferredUsername ? [e.preferredUsername] : [] });
   }
   async function github(email) {
     const root = "https://api.github.com/search/";
@@ -257,8 +269,16 @@ window.MailScope = (() => {
     }
     for (const [name, [url, date]] of [...repos].slice(0, 15)) items.push(item(name, "Commit signé avec cette adresse", url, date));
     if (!items.length) return result("none", "Aucun compte ni commit public");
-    return result("found", `${many(handles.length, "compte")}, ${many(commits.total_count, "commit public", "commits publics")}`,
-      [["Noms utilisés", [...names].slice(0, 6).join(", ")]], items, { handles });
+    let p = {}, socials = [];
+    if (handles.length) try {
+      const root2 = "https://api.github.com/users/" + q(handles[0]);
+      [p, socials] = (await Promise.all([json(root2), json(root2 + "/social_accounts")])).map((x, i) => x || (i ? [] : {}));
+    } catch { /* le compte reste valable sans ces détails */ }
+    const shown = socials.map((s) => item(s.provider || "lien", s.url, s.url));
+    if (p.twitter_username && !shown.some((s) => s.title.includes("twitter"))) shown.push(item("twitter", p.twitter_username, "https://x.com/" + p.twitter_username));
+    return result("found", `${many(handles.length, "compte")}, ${many(commits.total_count, "commit public", "commits publics")}`, [
+      ["Noms utilisés", [...names].slice(0, 6).join(", ")], ["Nom affiché", p.name], ["Lieu", p.location], ["Entreprise", p.company],
+      ["Site web", p.blog], ["Bio", p.bio], ["Compte créé le", p.created_at?.slice(0, 10)]], items, { handles, accounts: shown });
   }
   async function npm(email) {
     const d = await json(`https://registry.npmjs.org/-/v1/search?text=${q(email)}&size=100`, []);
@@ -303,6 +323,19 @@ window.MailScope = (() => {
       return { ...row, state: d && present(d) ? "found" : "none" };
     } catch (e) { return { ...row, state: "error", error: e.message }; }
   }
+  // Seul WordPress.com accepte cette question depuis une page HTML.
+  async function onWordpress(email) {
+    const d = await (await get(`https://public-api.wordpress.com/rest/v1.1/users/${q(email)}/auth-options`)).json();
+    return d.error ? { unknown_user: false, email_login_not_allowed: true }[d.error] : true;
+  }
+  async function checkWordpress(email) {
+    let state = "error";
+    try { // adresse inventée d'abord : si elle est « prise », la réponse ne vaut rien
+      if (await onWordpress("zq" + crypto.randomUUID().replaceAll("-", "").slice(0, 18) + "@gmail.com") === false)
+        state = { true: "found", false: "none" }[await onWordpress(email)] || "error";
+    } catch { /* site muet */ }
+    return { type: "accounts", rows: [{ site: "WordPress.com", state }] };
+  }
   function pickHandles(email, linked) {
     const base = split(email)[0].split("+")[0], out = [], seen = new Set();
     const guess = ROLES.has(base) ? [] : [base, base.replaceAll(".", "")];
@@ -339,6 +372,7 @@ window.MailScope = (() => {
   async function scan(raw, onEvent) {
     const email = raw.trim().toLowerCase(), res = {};
     onEvent({ type: "start", email, sources: SOURCES.map(([id, label, source]) => ({ id, label, source })) });
+    const wordpress = checkWordpress(email);
     await Promise.all(SOURCES.map(async ([id, , , fn]) => {
       try { res[id] = await fn(email); }
       catch (e) { res[id] = result("error", e instanceof TypeError ? "réponse inattendue" : e.message); }
@@ -347,6 +381,7 @@ window.MailScope = (() => {
     const handles = pickHandles(email, ["github", "gravatar", "npm"].flatMap((s) => res[s].handles || []));
     onEvent({ type: "handles", handles, total: handles.length * SITES.length });
     await Promise.all(handles.flatMap((h) => SITES.map(async (s) => onEvent(await checkSite(s, h.name)))));
+    onEvent(await wordpress);
     onEvent(synthesise(res));
   }
   const valid = (m) => m.trim().length <= 254 && EMAIL.test(m.trim());
@@ -376,6 +411,80 @@ const DATA = {
   "password hints": "Indice de mot de passe", "social media profiles": "Réseaux sociaux", "job titles": "Métier",
 };
 let report = null;
+
+const SOCIAL = new Set(("instagram twitter x facebook snapchat tiktok linkedin pinterest tumblr reddit discord telegram vk ok myspace spotify soundcloud lastfm " +
+  "deezer youtube twitch github gitlab gravatar mastodon bluesky keybase strava patreon imgur flickr quora wattpad xing tellonym vsco plurk badoo tinder " +
+  "ask askfm dailymotion skyrock skyblog copainsdavant viadeo steam roblox epicgames minecraft").split(" "));
+// Compilations et revendeurs de données : y figurer ne prouve pas qu'un compte existe.
+const NOT_A_SITE = /collection|combo|verifications|peopledata|pdl|apollo|exactis|onliner|antipublic|exploit|stealer|naz\.?api|cit0day|synthient|enrichment|telegram|spam|rivercity|trik|b2b|lead|scrape|aggregat|unknown|adapt\.io|compilation|logs/i;
+const siteKey = (name) => {
+  const k = name.toLowerCase().replace(/\(.*?\)/g, "").replace(/^www\./, "").trim().replace(/\.[a-z.]{2,6}$/, "").replace(/[^a-z0-9]/g, "");
+  return k === "x" ? "twitter" : k;
+};
+const RANK = { sure: 0, shown: 1, maybe: 2 };
+const PROOF = { sure: ["Confirmé", "ok"], shown: ["Affiché publiquement", "ok"], maybe: ["Probable", "mid"] };
+
+function linkedAccounts() {
+  const map = new Map();
+  const add = (site, level, why, url = "", user = "") => {
+    const key = siteKey(site);
+    if (!key) return;
+    const a = map.get(key) || { key, site, level, why: [], url: "", users: [] };
+    if (RANK[level] < RANK[a.level]) a.level = level;
+    if (!a.why.includes(why)) a.why.push(why);
+    a.url ||= url;
+    if (user && !a.users.includes(user)) a.users.push(user);
+    map.set(key, a);
+  };
+  const s = report.sources;
+  for (const r of report.accounts?.rows || []) if (r.state === "found") add(r.site, "sure", "L'adresse est déjà utilisée pour un compte");
+  if (s.gravatar?.status === "found") add("Gravatar", "sure", "Profil lié à l'adresse", "", s.gravatar.handles?.[0]);
+  if (s.github?.status === "found") for (const h of s.github.handles || []) add("GitHub", "sure", "Profil ou commits liés à l'adresse", "https://github.com/" + h, h);
+  if (s.npm?.status === "found") for (const h of s.npm.handles || []) add("npm", "sure", "Paquets publiés avec l'adresse", "https://www.npmjs.com/~" + h, h);
+  for (const [id, label] of [["gravatar", "Gravatar"], ["github", "GitHub"]])
+    for (const a of s[id]?.accounts || []) {
+      let host = ""; try { host = new URL(a.url).hostname; } catch { /* pas de lien */ }
+      add(a.title === "generic" || a.title === "lien" ? host : a.title[0].toUpperCase() + a.title.slice(1), "shown", "Lien affiché sur le profil " + label, a.url, a.sub.startsWith("http") ? "" : a.sub);
+    }
+  for (const b of report.summary?.breaches || []) {
+    const site = b.domain || b.name;
+    if (NOT_A_SITE.test(b.name) || NOT_A_SITE.test(site) || !/\.[a-z]{2,}$/i.test(site)) continue;
+    add(site, "maybe", `Adresse présente dans la fuite de ${b.date.slice(0, 4) || "date inconnue"}`);
+  }
+  return [...map.values()].sort((a, b) => RANK[a.level] - RANK[b.level] || SOCIAL.has(b.key) - SOCIAL.has(a.key) || a.site.localeCompare(b.site));
+}
+
+function renderIdentity(done) {
+  const all = linkedAccounts();
+  const row = (a) => el("div", { className: "row" },
+    el("b", {}, link(a.url, a.site), a.users.length ? el("small", { textContent: a.users.join(", ") }) : null),
+    el("span", { textContent: a.why.join(". ") }), el("span", { className: PROOF[a.level][1], textContent: PROOF[a.level][0] }));
+  const top = all.filter((a) => a.level !== "maybe" || SOCIAL.has(a.key)), rest = all.filter((a) => !top.includes(a));
+  const nodes = top.map(row);
+  if (!top.length) nodes.push(el("div", { className: "row" }, el("b", { textContent: done ? "Aucun réseau trouvé" : "Recherche en cours" }),
+    el("span", { textContent: done ? "Cela ne prouve pas qu'il n'y en a pas : voir la note ci-dessous." : "" })));
+  if (rest.length) nodes.push(el("details", {}, el("summary", {}, el("b", { textContent: "Autres sites" }),
+    el("span", { textContent: `${rest.length} site${rest.length > 1 ? "s" : ""} où l'adresse a probablement servi` }), el("span", { textContent: "Voir" })), el("div", { className: "body" }, ...rest.map(row))));
+  $("accounts").replaceChildren(...nodes);
+  const acc = report.accounts, names = (st) => (acc?.rows || []).filter((r) => r.state === st).map((r) => r.site).join(", ");
+  const notes = [];
+  if (names("none")) notes.push("Pas de compte détecté : " + names("none") + ".");
+  if (names("error")) notes.push("Pas de réponse fiable : " + names("error") + ".");
+  if (done && window.MailScope) notes.push("X, Spotify, Firefox et Replit ne peuvent être testés qu'avec la version Python : ils bloquent les pages HTML seules.");
+  if (done) notes.push("Instagram, Facebook, TikTok et Snapchat refusent ce type de recherche. Ils n'apparaissent que si une fuite ou un profil public les mentionne.");
+  $("accnote").replaceChildren(...notes.map((n) => el("p", { textContent: n })));
+
+  const facts = [], put = (k, v, src) => { if (v) facts.push([k, v, src]); };
+  for (const h of report.handles.filter((x) => x.linked)) put("Pseudo", h.name, "lié à l'adresse");
+  const KEEP = ["Nom affiché", "Noms utilisés", "Pseudo npm", "Lieu", "Entreprise", "Site web", "Bio", "Compte créé le", "Nom suggéré par l'adresse"];
+  for (const m of report.meta) for (const [k, v] of report.sources[m.id]?.facts || []) if (KEEP.includes(k)) put(k, v, m.source);
+  for (const i of report.sources.pgp?.items || []) if (i.title.includes("<")) put("Identité PGP", i.title, "non vérifiée");
+  for (const h of report.handles.filter((x) => !x.linked)) put("Pseudo possible", h.name, "déduit de l'adresse, simple hypothèse");
+  const leaked = [...new Set((report.summary?.breaches || []).flatMap((b) => b.data.map((d) => DATA[d.toLowerCase()] || d)))];
+  put("Données qui ont fuité", leaked.join(", "), "types seulement, les valeurs ne sont pas publiées");
+  $("identity").replaceChildren(facts.length ? el("dl", {}, ...facts.flatMap(([k, v, src]) =>
+    [el("dt", { textContent: k }), el("dd", {}, v, el("span", { className: "sub", textContent: "  " + src }))])) : el("p", { className: "sub", textContent: done ? "Aucun identifiant public trouvé." : "Recherche en cours" }));
+}
 
 function sourceBody(s) {
   const body = el("div", { className: "body" });
@@ -454,6 +563,7 @@ function renderDone(e) {
   $("bar").style.width = "100%";
   renderBreaches(e.breaches);
   renderHandles(true);
+  renderIdentity(true);
 }
 
 function onEvent(e) {
@@ -469,16 +579,19 @@ function onEvent(e) {
     report.handles = e.handles; report.total = e.total; renderHandles();
   } else if (e.type === "profile") {
     report.profiles.push(e); renderHandles();
+  } else if (e.type === "accounts") {
+    report.accounts = e;
   } else if (e.type === "done") {
     report.summary = e; renderDone(e); return;
   }
+  if (e.type !== "profile") renderIdentity(false);
   const a = Object.keys(report.sources).length, n = report.meta.length;
   $("progress").textContent = report.total ? `Pseudos : ${report.profiles.length} sur ${report.total}` : `Sources : ${a} sur ${n}`;
   $("bar").style.width = (a / n) * 60 + (report.total ? (report.profiles.length / report.total) * 40 : 0) + "%";
 }
 
 function reset() {
-  for (const id of ["sources", "handles", "breaches", "years"]) $(id).replaceChildren();
+  for (const id of ["sources", "handles", "breaches", "years", "accounts", "accnote", "identity"]) $(id).replaceChildren();
   for (const id of ["synth", "breachbox", "handlebox", "failed", "actions", "avatar"]) $(id).hidden = true;
   $("score").textContent = "…"; $("score").className = ""; $("level").textContent = "Analyse en cours";
   $("bar").style.width = "0"; $("report").hidden = false; report = null;

@@ -16,6 +16,7 @@
     <button type="button" id="print">Imprimer / PDF</button>
   </nav>
 </header>
+<noscript><p class="failed">Cet aperçu bloque JavaScript, donc rien ne s'affichera. Télécharge le fichier et ouvre-le dans Chrome, Edge ou Firefox.</p></noscript>
 <main>
   <section class="search">
     <h1>Que sait Internet de ton adresse&nbsp;?</h1>
@@ -38,6 +39,16 @@
       <div class="bar"><i id="bar"></i></div>
     </section>
     <p id="failed" class="failed" hidden></p>
+
+    <section>
+      <h3>Réseaux et comptes liés à l'adresse</h3>
+      <div id="accounts" class="list"></div>
+      <p id="accnote" class="note"></p>
+    </section>
+    <section>
+      <h3>Identifiants et informations trouvés</h3>
+      <div id="identity"></div>
+    </section>
 
     <div class="cols" id="synth" hidden>
       <section><h3>Ce qui compte dans le score</h3><ul id="reasons" class="reasons"></ul></section>

@@ -21,6 +21,80 @@ const DATA = {
 };
 let report = null;
 
+const SOCIAL = new Set(("instagram twitter x facebook snapchat tiktok linkedin pinterest tumblr reddit discord telegram vk ok myspace spotify soundcloud lastfm " +
+  "deezer youtube twitch github gitlab gravatar mastodon bluesky keybase strava patreon imgur flickr quora wattpad xing tellonym vsco plurk badoo tinder " +
+  "ask askfm dailymotion skyrock skyblog copainsdavant viadeo steam roblox epicgames minecraft").split(" "));
+// Compilations et revendeurs de données : y figurer ne prouve pas qu'un compte existe.
+const NOT_A_SITE = /collection|combo|verifications|peopledata|pdl|apollo|exactis|onliner|antipublic|exploit|stealer|naz\.?api|cit0day|synthient|enrichment|telegram|spam|rivercity|trik|b2b|lead|scrape|aggregat|unknown|adapt\.io|compilation|logs/i;
+const siteKey = (name) => {
+  const k = name.toLowerCase().replace(/\(.*?\)/g, "").replace(/^www\./, "").trim().replace(/\.[a-z.]{2,6}$/, "").replace(/[^a-z0-9]/g, "");
+  return k === "x" ? "twitter" : k;
+};
+const RANK = { sure: 0, shown: 1, maybe: 2 };
+const PROOF = { sure: ["Confirmé", "ok"], shown: ["Affiché publiquement", "ok"], maybe: ["Probable", "mid"] };
+
+function linkedAccounts() {
+  const map = new Map();
+  const add = (site, level, why, url = "", user = "") => {
+    const key = siteKey(site);
+    if (!key) return;
+    const a = map.get(key) || { key, site, level, why: [], url: "", users: [] };
+    if (RANK[level] < RANK[a.level]) a.level = level;
+    if (!a.why.includes(why)) a.why.push(why);
+    a.url ||= url;
+    if (user && !a.users.includes(user)) a.users.push(user);
+    map.set(key, a);
+  };
+  const s = report.sources;
+  for (const r of report.accounts?.rows || []) if (r.state === "found") add(r.site, "sure", "L'adresse est déjà utilisée pour un compte");
+  if (s.gravatar?.status === "found") add("Gravatar", "sure", "Profil lié à l'adresse", "", s.gravatar.handles?.[0]);
+  if (s.github?.status === "found") for (const h of s.github.handles || []) add("GitHub", "sure", "Profil ou commits liés à l'adresse", "https://github.com/" + h, h);
+  if (s.npm?.status === "found") for (const h of s.npm.handles || []) add("npm", "sure", "Paquets publiés avec l'adresse", "https://www.npmjs.com/~" + h, h);
+  for (const [id, label] of [["gravatar", "Gravatar"], ["github", "GitHub"]])
+    for (const a of s[id]?.accounts || []) {
+      let host = ""; try { host = new URL(a.url).hostname; } catch { /* pas de lien */ }
+      add(a.title === "generic" || a.title === "lien" ? host : a.title[0].toUpperCase() + a.title.slice(1), "shown", "Lien affiché sur le profil " + label, a.url, a.sub.startsWith("http") ? "" : a.sub);
+    }
+  for (const b of report.summary?.breaches || []) {
+    const site = b.domain || b.name;
+    if (NOT_A_SITE.test(b.name) || NOT_A_SITE.test(site) || !/\.[a-z]{2,}$/i.test(site)) continue;
+    add(site, "maybe", `Adresse présente dans la fuite de ${b.date.slice(0, 4) || "date inconnue"}`);
+  }
+  return [...map.values()].sort((a, b) => RANK[a.level] - RANK[b.level] || SOCIAL.has(b.key) - SOCIAL.has(a.key) || a.site.localeCompare(b.site));
+}
+
+function renderIdentity(done) {
+  const all = linkedAccounts();
+  const row = (a) => el("div", { className: "row" },
+    el("b", {}, link(a.url, a.site), a.users.length ? el("small", { textContent: a.users.join(", ") }) : null),
+    el("span", { textContent: a.why.join(". ") }), el("span", { className: PROOF[a.level][1], textContent: PROOF[a.level][0] }));
+  const top = all.filter((a) => a.level !== "maybe" || SOCIAL.has(a.key)), rest = all.filter((a) => !top.includes(a));
+  const nodes = top.map(row);
+  if (!top.length) nodes.push(el("div", { className: "row" }, el("b", { textContent: done ? "Aucun réseau trouvé" : "Recherche en cours" }),
+    el("span", { textContent: done ? "Cela ne prouve pas qu'il n'y en a pas : voir la note ci-dessous." : "" })));
+  if (rest.length) nodes.push(el("details", {}, el("summary", {}, el("b", { textContent: "Autres sites" }),
+    el("span", { textContent: `${rest.length} site${rest.length > 1 ? "s" : ""} où l'adresse a probablement servi` }), el("span", { textContent: "Voir" })), el("div", { className: "body" }, ...rest.map(row))));
+  $("accounts").replaceChildren(...nodes);
+  const acc = report.accounts, names = (st) => (acc?.rows || []).filter((r) => r.state === st).map((r) => r.site).join(", ");
+  const notes = [];
+  if (names("none")) notes.push("Pas de compte détecté : " + names("none") + ".");
+  if (names("error")) notes.push("Pas de réponse fiable : " + names("error") + ".");
+  if (done && window.MailScope) notes.push("X, Spotify, Firefox et Replit ne peuvent être testés qu'avec la version Python : ils bloquent les pages HTML seules.");
+  if (done) notes.push("Instagram, Facebook, TikTok et Snapchat refusent ce type de recherche. Ils n'apparaissent que si une fuite ou un profil public les mentionne.");
+  $("accnote").replaceChildren(...notes.map((n) => el("p", { textContent: n })));
+
+  const facts = [], put = (k, v, src) => { if (v) facts.push([k, v, src]); };
+  for (const h of report.handles.filter((x) => x.linked)) put("Pseudo", h.name, "lié à l'adresse");
+  const KEEP = ["Nom affiché", "Noms utilisés", "Pseudo npm", "Lieu", "Entreprise", "Site web", "Bio", "Compte créé le", "Nom suggéré par l'adresse"];
+  for (const m of report.meta) for (const [k, v] of report.sources[m.id]?.facts || []) if (KEEP.includes(k)) put(k, v, m.source);
+  for (const i of report.sources.pgp?.items || []) if (i.title.includes("<")) put("Identité PGP", i.title, "non vérifiée");
+  for (const h of report.handles.filter((x) => !x.linked)) put("Pseudo possible", h.name, "déduit de l'adresse, simple hypothèse");
+  const leaked = [...new Set((report.summary?.breaches || []).flatMap((b) => b.data.map((d) => DATA[d.toLowerCase()] || d)))];
+  put("Données qui ont fuité", leaked.join(", "), "types seulement, les valeurs ne sont pas publiées");
+  $("identity").replaceChildren(facts.length ? el("dl", {}, ...facts.flatMap(([k, v, src]) =>
+    [el("dt", { textContent: k }), el("dd", {}, v, el("span", { className: "sub", textContent: "  " + src }))])) : el("p", { className: "sub", textContent: done ? "Aucun identifiant public trouvé." : "Recherche en cours" }));
+}
+
 function sourceBody(s) {
   const body = el("div", { className: "body" });
   if (s.facts.length) body.append(el("dl", {}, ...s.facts.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })])));
@@ -98,6 +172,7 @@ function renderDone(e) {
   $("bar").style.width = "100%";
   renderBreaches(e.breaches);
   renderHandles(true);
+  renderIdentity(true);
 }
 
 function onEvent(e) {
@@ -113,16 +188,19 @@ function onEvent(e) {
     report.handles = e.handles; report.total = e.total; renderHandles();
   } else if (e.type === "profile") {
     report.profiles.push(e); renderHandles();
+  } else if (e.type === "accounts") {
+    report.accounts = e;
   } else if (e.type === "done") {
     report.summary = e; renderDone(e); return;
   }
+  if (e.type !== "profile") renderIdentity(false);
   const a = Object.keys(report.sources).length, n = report.meta.length;
   $("progress").textContent = report.total ? `Pseudos : ${report.profiles.length} sur ${report.total}` : `Sources : ${a} sur ${n}`;
   $("bar").style.width = (a / n) * 60 + (report.total ? (report.profiles.length / report.total) * 40 : 0) + "%";
 }
 
 function reset() {
-  for (const id of ["sources", "handles", "breaches", "years"]) $(id).replaceChildren();
+  for (const id of ["sources", "handles", "breaches", "years", "accounts", "accnote", "identity"]) $(id).replaceChildren();
   for (const id of ["synth", "breachbox", "handlebox", "failed", "actions", "avatar"]) $(id).hidden = true;
   $("score").textContent = "…"; $("score").className = ""; $("level").textContent = "Analyse en cours";
   $("bar").style.width = "0"; $("report").hidden = false; report = null;

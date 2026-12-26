@@ -45,14 +45,19 @@ def fake(url, headers=None):
         return js({"them": [None]})
     if "dev.to" in url:
         raise server.SourceError("injoignable")
+    if "janedev/social_accounts" in url:
+        return js([{"provider": "linkedin", "url": "https://www.linkedin.com/in/janedev"}])
     if "api.github.com/users/janedev" in url:
-        return js({"login": "janedev"})
+        return js({"login": "janedev", "name": "Jane D.", "twitter_username": "jane_x"})
     return js({}, 404)
 
 
 class ScanTest(unittest.TestCase):
     def run_scan(self, fetch=fake):
-        with mock.patch.object(server, "fetch", fetch):
+        def row(site, email):
+            return {"site": site, "state": "found" if site == "Spotify" else "none"}
+        with (mock.patch.object(server, "fetch", fetch),
+              mock.patch.object(server, "check_account", row)):
             return list(server.scan(MAIL))
 
     def test_full_scan(self):
@@ -82,6 +87,17 @@ class ScanTest(unittest.TestCase):
             states = {e["id"]: e["status"] for e in ev if e["type"] == "source"}
             self.assertEqual(states["xon"], "error", answer)
             self.assertEqual(states["leakcheck"], "error", answer)
+
+    def test_accounts_use_a_control_address(self):
+        def run(test):
+            with mock.patch.dict(server.ACCOUNT_SITES, {"S": test}):
+                return server.check_account("S", MAIL)["state"]
+        self.assertEqual(run(lambda e: e == MAIL), "found")
+        self.assertEqual(run(lambda e: False), "none")
+        self.assertEqual(run(lambda e: True), "error")  # dit oui à tout le monde
+        self.assertEqual(run(lambda e: None), "error")
+        rows = next(e for e in self.run_scan() if e["type"] == "accounts")["rows"]
+        self.assertIn({"site": "Spotify", "state": "found"}, rows)
 
     def test_rdap(self):
         data = {"events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}],
@@ -127,7 +143,8 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/scan", "{}", {**js, "Origin": "https://evil.test"})[0], 403)
         for body in ("{}", "[]", '{"email":5}', '{"email":"x"}'):
             self.assertEqual(self.req("POST", "/api/scan", body, js)[0], 400, body)
-        with mock.patch.object(server, "fetch", fake):
+        with (mock.patch.object(server, "fetch", fake),
+              mock.patch.object(server, "check_account", lambda s, e: {"site": s, "state": "none"})):
             code, out = self.req("POST", "/api/scan", json.dumps({"email": MAIL}), js)
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(out.splitlines()[-1])["type"], "done")
