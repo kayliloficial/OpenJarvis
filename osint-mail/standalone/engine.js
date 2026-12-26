@@ -187,7 +187,7 @@ window.MailScope = (() => {
       if (await onWordpress("zq" + crypto.randomUUID().replaceAll("-", "").slice(0, 18) + "@gmail.com") === false)
         state = { true: "found", false: "none" }[await onWordpress(email)] || "error";
     } catch { /* site muet */ }
-    return { type: "accounts", rows: [{ site: "WordPress.com", state }] };
+    return { type: "account", site: "WordPress.com", state };
   }
   function pickHandles(email, linked) {
     const base = split(email)[0].split("+")[0], out = [], seen = new Set();
@@ -224,7 +224,7 @@ window.MailScope = (() => {
   // Appelle onEvent avec les mêmes événements que le serveur Python.
   async function scan(raw, onEvent) {
     const email = raw.trim().toLowerCase(), res = {};
-    onEvent({ type: "start", email, sources: SOURCES.map(([id, label, source]) => ({ id, label, source })) });
+    onEvent({ type: "start", email, accounts: 1, sources: SOURCES.map(([id, label, source]) => ({ id, label, source })) });
     const wordpress = checkWordpress(email);
     await Promise.all(SOURCES.map(async ([id, , , fn]) => {
       try { res[id] = await fn(email); }

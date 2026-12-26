@@ -7,13 +7,18 @@ Lancement : python3 server.py  (puis http://127.0.0.1:8765)
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import hashlib
 import hmac
+import inspect
+import ipaddress
 import json
 import os
+import queue
 import re
 import secrets
+import socket
 import ssl
 import threading
 import time
@@ -585,6 +590,11 @@ ACCOUNT_SITES = {"X (Twitter)": on_x, "Spotify": on_spotify, "Firefox": on_firef
                  "Replit": on_replit, "WordPress.com": on_wordpress}
 
 
+def builtin_sites() -> list[str]:
+    """Tests intégrés, moins WordPress.com quand le paquet le fait avec plus de détails."""
+    return [s for s in ACCOUNT_SITES if s != "WordPress.com" or not scanner_modules()]
+
+
 def check_account(site: str, email: str) -> dict:
     """Teste d'abord une adresse inventée : si elle est « prise », le site ment."""
     test = ACCOUNT_SITES[site]
@@ -594,6 +604,129 @@ def check_account(site: str, email: str) -> dict:
         return {"site": site, "state": {True: "found", False: "none"}.get(test(email), "error")}
     except Exception:
         return {"site": site, "state": "error"}
+
+
+# --- Comptes liés : grande liste (paquet facultatif « user-scanner », licence MIT) ---
+# Catégories et sites laissés de côté : ils révèlent la vie intime d'une personne.
+PRIVATE_CATEGORIES = {"adult", "dating", "women_health"}
+PRIVATE_SITES = {"couplejoy", "lovenudge", "meeff", "superlive"}
+# Déjà testés plus haut, ou par une source dédiée.
+COVERED = {"x", "firefox", "gravatar"}
+NAMES = {
+    "ama": "AMA", "anydo": "Any.do", "bbc": "BBC", "besoccer": "BeSoccer", "buymeacoffee": "Buy Me a Coffee",
+    "chess_com": "Chess.com", "cnn": "CNN", "codepen": "CodePen", "deviantart": "DeviantArt",
+    "espn": "ESPN", "github": "GitHub", "hackerone": "HackerOne", "hubspot": "HubSpot",
+    "huggingface": "Hugging Face", "appletv": "Apple TV", "justwatch": "JustWatch",
+    "myanimelist": "MyAnimeList", "myfitnesspal": "MyFitnessPal", "nba": "NBA",
+    "nytimes": "New York Times", "office365": "Microsoft 365", "stackoverflow": "Stack Overflow",
+    "wordpress": "WordPress.com",
+}
+FIELDS = {
+    "name": "Nom", "full_name": "Nom", "display_name": "Nom affiché", "first_name": "Prénom",
+    "last_name": "Nom de famille", "username": "Pseudo", "user_name": "Pseudo", "bio": "Bio",
+    "location": "Lieu", "country": "Pays", "city": "Ville", "phone": "Téléphone",
+    "created_at": "Compte créé le", "joined": "Compte créé le", "followers": "Abonnés",
+    "email_verified": "Adresse vérifiée", "sign_in_methods": "Connexion par",
+    "login_method": "Connexion par", "auth_type": "Connexion par", "has_passkey": "Clé d'accès",
+    "account_type": "Type de compte", "recovery_email": "Mail de secours (masqué)",
+    "id": "Identifiant", "user_id": "Identifiant", "verified_accounts": "Comptes vérifiés",
+}
+TECHNICAL = {"matched_by", "existing_account", "exists_as_recovery_email"}
+_modules: list | None = None
+_modules_lock = threading.Lock()
+
+
+def scanner_modules() -> list[tuple[str, str, object]]:
+    """(site, catégorie, fonction) des tests silencieux ; liste vide sans le paquet."""
+    global _modules
+    with _modules_lock:
+        if _modules is not None:
+            return _modules
+        _modules = []
+        try:
+            from user_scanner.core import helpers
+        except ImportError:
+            return _modules
+        for category, path in helpers.load_categories(True).items():
+            if category in PRIVATE_CATEGORIES:
+                continue
+            for module in helpers.load_modules(path):
+                name = module.__name__.rsplit(".", 1)[-1].lower()
+                fn = helpers.get_scan_func(module)
+                # « loud » : le site préviendrait la personne par mail.
+                loud = helpers.is_loud(name, True) or helpers.is_loud(name.replace("_", "."), True)
+                if fn and not loud and name not in PRIVATE_SITES | COVERED:
+                    _modules.append((name, category, fn))
+        return _modules
+
+
+def fetch_image(url: str) -> str:
+    """Photo publique en data: ; refuse les adresses internes et les redirections."""
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    try:
+        parts = urllib.request.urlparse(url)
+        if parts.scheme != "https" or parts.port not in (None, 443):
+            return ""
+        found = socket.getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
+        if not all(ipaddress.ip_address(a[4][0]).is_global for a in found):
+            return ""
+        opener = urllib.request.build_opener(
+            NoRedirect, urllib.request.HTTPSHandler(context=SSL)
+        )
+        request = urllib.request.Request(url, headers={"User-Agent": "MailScope/1.0"})
+        with opener.open(request, timeout=8) as r:
+            kind, body = r.headers.get_content_type(), r.read(400_001)
+        if kind in ("image/png", "image/jpeg", "image/gif", "image/webp") and len(body) <= 400_000:
+            return f"data:{kind};base64,{base64.b64encode(body).decode()}"
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+async def run_modules(email: str, emit) -> None:
+    limit = asyncio.Semaphore(25)
+    decoy = f"zq{secrets.token_hex(9)}@gmail.com"
+
+    async def call(fn, address: str):
+        """(état, résultat) : les codes de Status sont 0 pris, 1 libre, 2 erreur, 3 passé."""
+        kwargs = {"allow_loud": False} if "allow_loud" in inspect.signature(fn).parameters else {}
+        try:
+            job = (fn(address, **kwargs) if inspect.iscoroutinefunction(fn)
+                   else asyncio.to_thread(fn, address, **kwargs))
+            answer = await asyncio.wait_for(job, 25)
+            return {"TAKEN": "found", "AVAILABLE": "none"}.get(answer.status.name, "error"), answer
+        except Exception:
+            return "error", None
+
+    async def one(name: str, category: str, fn) -> None:
+        async with limit:
+            state, answer = await call(fn, email)
+            # Un site qui dit aussi « pris » pour une adresse inventée ne prouve rien.
+            if state == "found" and (await call(fn, decoy))[0] == "found":
+                state = "error"
+        row = {"site": NAMES.get(name, name.replace("_", " ").title()), "category": category,
+               "state": state}
+        if state == "found":
+            extra = dict(answer.extra)
+            url = str(extra.pop("profile", "") or answer.url or "")
+            row["username"] = str(extra.get("username") or extra.pop("login", "") or "")
+            yes_no = {True: "Oui", False: "Non", "True": "Oui", "False": "Non"}
+            row["fields"] = [
+                [FIELDS.get(k, k.replace("_", " ").capitalize()),
+                 yes_no.get(v, str(v)[:300]) if isinstance(v, (bool, str)) else str(v)]
+                for k, v in extra.items() if k not in TECHNICAL
+            ]
+            if url.startswith("https://") and urllib.request.urlparse(url).path.strip("/"):
+                row["url"] = url
+            photo = next((v for k, v in answer.media.items() if "avatar" in k or "photo" in k), "")
+            row["avatar"] = await asyncio.to_thread(fetch_image, photo) if photo else ""
+        emit(row)
+
+    await asyncio.gather(*(one(*m) for m in scanner_modules()))
 
 
 # --- Synthèse ----------------------------------------------------------------
@@ -661,34 +794,60 @@ def synthesise(results: dict) -> dict:
 def scan(email: str):
     """Génère les événements de l'analyse au fur et à mesure."""
     email = email.strip().lower()
-    yield {"type": "start", "email": email,
+    builtin, modules = builtin_sites(), scanner_modules()
+    yield {"type": "start", "email": email, "accounts": len(builtin) + len(modules),
            "sources": [{"id": i, "label": lb, "source": s} for i, lb, s, _ in SOURCES]}
+    events: queue.Queue = queue.Queue()
 
-    def run(fn):
+    def source(sid, fn):
         try:
-            return fn(email)
+            out = fn(email)
         except SourceError as e:
-            return result("error", str(e))
+            out = result("error", str(e))
         except Exception as e:  # format de réponse modifié par la source
-            return result("error", f"réponse inattendue ({type(e).__name__})")
+            out = result("error", f"réponse inattendue ({type(e).__name__})")
+        events.put({"type": "source", "id": sid, **out})
+
+    def account(site):
+        events.put({"type": "account", **check_account(site, email)})
+
+    def all_modules():
+        sent = []
+
+        def emit(row):
+            sent.append(row)
+            events.put({"type": "account", **row})
+
+        try:
+            asyncio.run(run_modules(email, emit))
+        except Exception:
+            pass
+        for _ in range(len(modules) - len(sent)):  # le compteur doit toujours aboutir
+            events.put({"type": "account", "site": "", "state": "error"})
 
     results: dict[str, dict] = {}
-    with ThreadPoolExecutor(16) as pool:
-        accounts = [pool.submit(check_account, site, email) for site in ACCOUNT_SITES]
-        jobs = {pool.submit(run, fn): sid for sid, _, _, fn in SOURCES}
-        for job in as_completed(jobs):
-            sid = jobs[job]
-            results[sid] = job.result()
-            yield {"type": "source", "id": sid, **results[sid]}
-        linked = [h for s in ("github", "gravatar", "npm")
-                  for h in results[s].get("handles", [])]
-        handles = pick_handles(email, linked)
+    linked: list[str] = []
+    with ThreadPoolExecutor(20) as pool:
+        for sid, _, _, fn in SOURCES:
+            pool.submit(source, sid, fn)
+        for site in builtin:
+            pool.submit(account, site)
+        if modules:
+            pool.submit(all_modules)
+        for _ in range(len(SOURCES) + len(builtin) + len(modules)):
+            event = events.get()
+            if event["type"] == "source":
+                results[event["id"]] = event
+            elif event.get("username"):
+                linked.append(event["username"])
+            yield event
+        found = [h for s in ("github", "gravatar", "npm") for h in results[s].get("handles", [])]
+        handles = pick_handles(email, found + linked)
         yield {"type": "handles", "handles": [{"name": h, "linked": s} for h, s in handles],
                "total": len(handles) * len(SITES)}
         checks = [pool.submit(check_site, site, h) for h, _ in handles for site in SITES]
         for job in as_completed(checks):
             yield {"type": "profile", **job.result()}
-        yield {"type": "accounts", "rows": [job.result() for job in accounts]}
     yield {"type": "done", **synthesise(results)}
 
 
@@ -822,6 +981,9 @@ def main():
     server = ThreadingHTTPServer(("0.0.0.0" if args.online else "127.0.0.1", args.port), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{args.port}"
+    if not scanner_modules():
+        print("Liste réduite à 5 sites. Pour la liste complète : "
+              "python -m pip install -r requirements.txt")
     print(f"MailScope est prêt : {url}  (Ctrl+C pour arrêter)")
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()

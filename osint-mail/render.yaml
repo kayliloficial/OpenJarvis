@@ -6,7 +6,7 @@ services:
     plan: free
     rootDir: osint-mail
     branch: claude/busy-faraday-i7uhth
-    buildCommand: "true"
+    buildCommand: pip install -r requirements.txt
     startCommand: python3 server.py --online
     healthCheckPath: /healthz
     envVars:

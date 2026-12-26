@@ -19,7 +19,7 @@
 <noscript><p class="failed">Cet aperçu bloque JavaScript, donc rien ne s'affichera. Télécharge le fichier et ouvre-le dans Chrome, Edge ou Firefox.</p></noscript>
 <main>
   <section class="search">
-    <h1>Que sait Internet de ton adresse&nbsp;?</h1>
+    <h1>Quels comptes se cachent derrière un mail&nbsp;?</h1>
     <form id="form" novalidate>
       <label for="email">Adresse mail</label>
       <div class="field">
@@ -40,9 +40,10 @@
     </section>
     <p id="failed" class="failed" hidden></p>
 
+    <section id="briefbox" hidden><h3>Profil en bref</h3><p id="brief" class="brief"></p></section>
     <section>
-      <h3>Réseaux et comptes liés à l'adresse</h3>
-      <div id="accounts" class="list"></div>
+      <h3 id="acctitle">Comptes liés à l'adresse</h3>
+      <div id="accounts"></div>
       <p id="accnote" class="note"></p>
     </section>
     <section>

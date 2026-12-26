@@ -1,0 +1,2 @@
+# Facultatif : porte le test des comptes de 5 à environ 140 sites.
+user-scanner==1.5.2.8

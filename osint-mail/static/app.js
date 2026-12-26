@@ -35,19 +35,21 @@ const PROOF = { sure: ["Confirmé", "ok"], shown: ["Affiché publiquement", "ok"
 
 function linkedAccounts() {
   const map = new Map();
-  const add = (site, level, why, url = "", user = "") => {
+  const add = (site, level, why, url = "", user = "", row = {}) => {
     const key = siteKey(site);
     if (!key) return;
-    const a = map.get(key) || { key, site, level, why: [], url: "", users: [] };
+    const a = map.get(key) || { key, site, level, why: [], url: "", users: [], fields: [], avatar: "" };
     if (RANK[level] < RANK[a.level]) a.level = level;
     if (!a.why.includes(why)) a.why.push(why);
     a.url ||= url;
+    a.avatar ||= row.avatar || "";
+    if (row.fields) a.fields.push(...row.fields.filter((f) => f[0] !== "Pseudo"));
     if (user && !a.users.includes(user)) a.users.push(user);
     map.set(key, a);
   };
   const s = report.sources;
-  for (const r of report.accounts?.rows || []) if (r.state === "found") add(r.site, "sure", "L'adresse est déjà utilisée pour un compte");
-  if (s.gravatar?.status === "found") add("Gravatar", "sure", "Profil lié à l'adresse", "", s.gravatar.handles?.[0]);
+  for (const r of report.accounts) if (r.state === "found") add(r.site, "sure", "Un compte existe avec cette adresse", r.url, r.username, r);
+  if (s.gravatar?.status === "found") add("Gravatar", "sure", "Profil lié à l'adresse", "", s.gravatar.handles?.[0], { avatar: s.gravatar.avatar });
   if (s.github?.status === "found") for (const h of s.github.handles || []) add("GitHub", "sure", "Profil ou commits liés à l'adresse", "https://github.com/" + h, h);
   if (s.npm?.status === "found") for (const h of s.npm.handles || []) add("npm", "sure", "Paquets publiés avec l'adresse", "https://www.npmjs.com/~" + h, h);
   for (const [id, label] of [["gravatar", "Gravatar"], ["github", "GitHub"]])
@@ -63,30 +65,54 @@ function linkedAccounts() {
   return [...map.values()].sort((a, b) => RANK[a.level] - RANK[b.level] || SOCIAL.has(b.key) - SOCIAL.has(a.key) || a.site.localeCompare(b.site));
 }
 
+// Résumé construit à partir des seuls résultats affichés, sans IA ni supposition.
+function renderBrief(sure, maybe) {
+  const e = report.summary, out = [], src = report.sources;
+  const names = [...new Set([...sure.flatMap((a) => a.fields.filter((f) => /^Nom/.test(f[0])).map((f) => f[1])),
+    ...["gravatar", "github"].flatMap((id) => (src[id]?.facts || []).filter((f) => f[0] === "Nom affiché").map((f) => f[1]))])];
+  const users = [...new Set(sure.flatMap((a) => a.users))];
+  out.push(sure.length ? `Cette adresse a ${sure.length} compte${sure.length > 1 ? "s" : ""}\u00a0: ${sure.slice(0, 6).map((a) => a.site).join(", ")}${sure.length > 6 ? "…" : "."}` : "Aucun compte n'est confirmé pour cette adresse.");
+  if (names.length) out.push(`Nom affiché\u00a0: ${names.slice(0, 3).join(" ou ")}.`);
+  if (users.length) out.push(`Pseudo\u00a0: ${users.slice(0, 3).join(", ")}.`);
+  const years = e.breaches.map((b) => b.date.slice(0, 4)).filter((y) => /^\d{4}$/.test(y)).sort();
+  if (e.breaches.length) out.push(`Elle figure dans ${e.breaches.length} fuite${e.breaches.length > 1 ? "s" : ""} de données${years.length ? `, la plus ancienne datant de ${years[0]}` : ""}${e.password ? ", dont au moins une avec un mot de passe" : ""}.`);
+  else if (e.score !== null) out.push("Aucune fuite de données connue.");
+  if (maybe.length) out.push(`${maybe.length} autre${maybe.length > 1 ? "s sites" : " site"} probable${maybe.length > 1 ? "s" : ""} d'après ces fuites.`);
+  if (src.stealer?.infections) out.push("Un appareil lié à l'adresse a été infecté par un voleur de mots de passe.");
+  $("brief").textContent = out.join(" ");
+  $("briefbox").hidden = false;
+}
+
 function renderIdentity(done) {
   const all = linkedAccounts();
-  const row = (a) => el("div", { className: "row" },
-    el("b", {}, link(a.url, a.site), a.users.length ? el("small", { textContent: a.users.join(", ") }) : null),
-    el("span", { textContent: a.why.join(". ") }), el("span", { className: PROOF[a.level][1], textContent: PROOF[a.level][0] }));
-  const top = all.filter((a) => a.level !== "maybe" || SOCIAL.has(a.key)), rest = all.filter((a) => !top.includes(a));
-  const nodes = top.map(row);
-  if (!top.length) nodes.push(el("div", { className: "row" }, el("b", { textContent: done ? "Aucun réseau trouvé" : "Recherche en cours" }),
-    el("span", { textContent: done ? "Cela ne prouve pas qu'il n'y en a pas : voir la note ci-dessous." : "" })));
-  if (rest.length) nodes.push(el("details", {}, el("summary", {}, el("b", { textContent: "Autres sites" }),
-    el("span", { textContent: `${rest.length} site${rest.length > 1 ? "s" : ""} où l'adresse a probablement servi` }), el("span", { textContent: "Voir" })), el("div", { className: "body" }, ...rest.map(row))));
+  const card = (a) => el("article", { className: "card" },
+    a.avatar ? el("img", { className: "pic", src: a.avatar, alt: "" }) : el("span", { className: "pic", ariaHidden: "true", textContent: a.site[0].toUpperCase() }),
+    el("b", {}, link(a.url, a.site)),
+    el("p", {}, el("span", { className: PROOF[a.level][1], textContent: PROOF[a.level][0] }), a.users.length ? "  " + a.users.join(", ") : ""),
+    a.fields.length ? el("dl", {}, ...a.fields.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })])) : null,
+    el("p", { className: "why", textContent: a.why.join(". ") }));
+  const sure = all.filter((a) => a.level !== "maybe"), maybe = all.filter((a) => a.level === "maybe");
+  const n = report.accounts.length;
+  $("acctitle").textContent = sure.length ? `${sure.length} compte${sure.length > 1 ? "s" : ""} lié${sure.length > 1 ? "s" : ""} à l'adresse` : "Comptes liés à l'adresse";
+  const nodes = [];
+  if (sure.length) nodes.push(el("div", { className: "cards" }, ...sure.map(card)));
+  else nodes.push(el("p", { textContent: done ? "Aucun compte confirmé sur les sites qui ont répondu." : "Recherche en cours…" }));
+  if (maybe.length) nodes.push(el("h4", { textContent: "Probables, d'après les fuites de données" }), el("div", { className: "cards" }, ...maybe.slice(0, 24).map(card)));
+  if (maybe.length > 24) nodes.push(el("p", { className: "sub", textContent: `Et ${maybe.length - 24} autres, visibles dans la liste des fuites.` }));
   $("accounts").replaceChildren(...nodes);
-  const acc = report.accounts, names = (st) => (acc?.rows || []).filter((r) => r.state === st).map((r) => r.site).join(", ");
-  const notes = [];
-  if (names("none")) notes.push("Pas de compte détecté : " + names("none") + ".");
-  if (names("error")) notes.push("Pas de réponse fiable : " + names("error") + ".");
-  if (done && window.MailScope) notes.push("X, Spotify, Firefox et Replit ne peuvent être testés qu'avec la version Python : ils bloquent les pages HTML seules.");
-  if (done) notes.push("Instagram, Facebook, TikTok et Snapchat refusent ce type de recherche. Ils n'apparaissent que si une fuite ou un profil public les mentionne.");
-  $("accnote").replaceChildren(...notes.map((n) => el("p", { textContent: n })));
+  const list = (st) => report.accounts.filter((r) => r.state === st && r.site).map((r) => r.site).sort((a, b) => a.localeCompare(b));
+  const fold = (title, names) => names.length ? el("details", {}, el("summary", {}, el("b", { textContent: title }), el("span"), el("span", { textContent: String(names.length) })), el("div", { className: "body", textContent: names.join(", ") })) : null;
+  const notes = [fold("Pas de compte détecté", list("none")), fold("Sans réponse fiable", list("error"))].filter(Boolean);
+  if (done && window.MailScope) notes.push(el("p", { textContent: "Ce fichier HTML ne teste qu'un site. La version en ligne en teste environ 140, dont Pinterest, Deezer, Adobe et X." }));
+  else if (done && n < 10) notes.push(el("p", { textContent: "Liste réduite. Pour environ 140 sites : python -m pip install -r requirements.txt, puis relance MailScope." }));
+  $("accnote").replaceChildren(...(done ? notes : []));
+  if (done) renderBrief(sure, maybe);
 
   const facts = [], put = (k, v, src) => { if (v) facts.push([k, v, src]); };
   for (const h of report.handles.filter((x) => x.linked)) put("Pseudo", h.name, "lié à l'adresse");
   const KEEP = ["Nom affiché", "Noms utilisés", "Pseudo npm", "Lieu", "Entreprise", "Site web", "Bio", "Compte créé le", "Nom suggéré par l'adresse"];
   for (const m of report.meta) for (const [k, v] of report.sources[m.id]?.facts || []) if (KEEP.includes(k)) put(k, v, m.source);
+  for (const a of sure) { for (const u of a.users) if (!report.handles.some((h) => h.name === u)) put("Pseudo", u, a.site); for (const [k, v] of a.fields) put(k, v, a.site); }
   for (const i of report.sources.pgp?.items || []) if (i.title.includes("<")) put("Identité PGP", i.title, "non vérifiée");
   for (const h of report.handles.filter((x) => !x.linked)) put("Pseudo possible", h.name, "déduit de l'adresse, simple hypothèse");
   const leaked = [...new Set((report.summary?.breaches || []).flatMap((b) => b.data.map((d) => DATA[d.toLowerCase()] || d)))];
@@ -177,7 +203,7 @@ function renderDone(e) {
 
 function onEvent(e) {
   if (e.type === "start") {
-    report = { email: e.email, date: new Date().toISOString(), meta: e.sources, sources: {}, handles: [], profiles: [], total: 0 };
+    report = { email: e.email, date: new Date().toISOString(), meta: e.sources, sources: {}, handles: [], profiles: [], total: 0, accounts: [], accountsTotal: e.accounts };
     $("who").textContent = e.email;
     for (const m of e.sources) renderSource(m, { status: "wait", summary: "", facts: [], items: [] });
   } else if (e.type === "source") {
@@ -188,20 +214,20 @@ function onEvent(e) {
     report.handles = e.handles; report.total = e.total; renderHandles();
   } else if (e.type === "profile") {
     report.profiles.push(e); renderHandles();
-  } else if (e.type === "accounts") {
-    report.accounts = e;
+  } else if (e.type === "account") {
+    report.accounts.push(e);
   } else if (e.type === "done") {
     report.summary = e; renderDone(e); return;
   }
   if (e.type !== "profile") renderIdentity(false);
-  const a = Object.keys(report.sources).length, n = report.meta.length;
-  $("progress").textContent = report.total ? `Pseudos : ${report.profiles.length} sur ${report.total}` : `Sources : ${a} sur ${n}`;
-  $("bar").style.width = (a / n) * 60 + (report.total ? (report.profiles.length / report.total) * 40 : 0) + "%";
+  const did = Object.keys(report.sources).length + report.accounts.length, all = report.meta.length + report.accountsTotal;
+  $("progress").textContent = report.total ? `Pseudos : ${report.profiles.length} sur ${report.total}` : `Sites et sources testés : ${did} sur ${all}`;
+  $("bar").style.width = (did / all) * 80 + (report.total ? (report.profiles.length / report.total) * 20 : 0) + "%";
 }
 
 function reset() {
   for (const id of ["sources", "handles", "breaches", "years", "accounts", "accnote", "identity"]) $(id).replaceChildren();
-  for (const id of ["synth", "breachbox", "handlebox", "failed", "actions", "avatar"]) $(id).hidden = true;
+  for (const id of ["synth", "breachbox", "handlebox", "failed", "actions", "avatar", "briefbox"]) $(id).hidden = true;
   $("score").textContent = "…"; $("score").className = ""; $("level").textContent = "Analyse en cours";
   $("bar").style.width = "0"; $("report").hidden = false; report = null;
 }

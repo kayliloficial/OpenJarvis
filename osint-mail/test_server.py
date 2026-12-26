@@ -1,8 +1,10 @@
+import asyncio
 import base64
 import http.client
 import json
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import build_html
@@ -56,7 +58,7 @@ class ScanTest(unittest.TestCase):
     def run_scan(self, fetch=fake):
         def row(site, email):
             return {"site": site, "state": "found" if site == "Spotify" else "none"}
-        with (mock.patch.object(server, "fetch", fetch),
+        with (mock.patch.object(server, "fetch", fetch), mock.patch.object(server, "_modules", []),
               mock.patch.object(server, "check_account", row)):
             return list(server.scan(MAIL))
 
@@ -96,8 +98,47 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(run(lambda e: False), "none")
         self.assertEqual(run(lambda e: True), "error")  # dit oui à tout le monde
         self.assertEqual(run(lambda e: None), "error")
-        rows = next(e for e in self.run_scan() if e["type"] == "accounts")["rows"]
-        self.assertIn({"site": "Spotify", "state": "found"}, rows)
+        self.assertIn({"type": "account", "site": "Spotify", "state": "found"}, self.run_scan())
+
+    def test_module_list(self):
+        def answer(status, **extra):
+            return SimpleNamespace(status=SimpleNamespace(name=status), extra=extra, url="https://s.test", media={})
+
+        async def real(mail):
+            return answer("TAKEN", username="jane", name="Jane") if mail == MAIL else answer("AVAILABLE")
+
+        async def liar(mail):
+            return answer("TAKEN")
+
+        def broken(mail):
+            raise RuntimeError
+
+        rows = []
+        mods = [("etsy", "shopping", real), ("liar", "news", liar), ("broken", "dev", broken)]
+        with mock.patch.object(server, "_modules", mods):
+            asyncio.run(server.run_modules(MAIL, rows.append))
+        by = {r["site"]: r for r in rows}
+        self.assertEqual([by[k]["state"] for k in ("Etsy", "Liar", "Broken")], ["found", "error", "error"])
+        self.assertEqual(by["Etsy"]["fields"], [["Pseudo", "jane"], ["Nom", "Jane"]])
+
+    def test_noisy_and_private_sites_are_left_out(self):
+        try:
+            from user_scanner.core import helpers
+        except ImportError:
+            self.skipTest("user-scanner absent")
+        noisy = {n.replace(".", "_") for n in helpers.LOUD_MODULES["email"]}
+        names = {n for n, _, _ in server.scanner_modules()}
+        self.assertGreater(len(names), 100)
+        self.assertFalse(names & (noisy | server.PRIVATE_SITES))
+        self.assertFalse({c for _, c, _ in server.scanner_modules()} & server.PRIVATE_CATEGORIES)
+
+    def test_images_never_reach_internal_hosts(self):
+        inside = [(2, 1, 6, "", ("169.254.169.254", 443))]
+        with (mock.patch.object(server.socket, "getaddrinfo", return_value=inside),
+              mock.patch.object(server.urllib.request, "build_opener", side_effect=AssertionError)):
+            self.assertEqual(server.fetch_image("https://intern.test/a.png"), "")
+        self.assertEqual(server.fetch_image("http://example.com/a.png"), "")
+        self.assertEqual(server.fetch_image("file:///etc/passwd"), "")
 
     def test_rdap(self):
         data = {"events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}],
@@ -143,7 +184,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/scan", "{}", {**js, "Origin": "https://evil.test"})[0], 403)
         for body in ("{}", "[]", '{"email":5}', '{"email":"x"}'):
             self.assertEqual(self.req("POST", "/api/scan", body, js)[0], 400, body)
-        with (mock.patch.object(server, "fetch", fake),
+        with (mock.patch.object(server, "fetch", fake), mock.patch.object(server, "_modules", []),
               mock.patch.object(server, "check_account", lambda s, e: {"site": s, "state": "none"})):
             code, out = self.req("POST", "/api/scan", json.dumps({"email": MAIL}), js)
         self.assertEqual(code, 200)
@@ -154,7 +195,7 @@ class HttpTest(unittest.TestCase):
             return {"Authorization": "Basic " + base64.b64encode(f"moi:{pw}".encode()).decode()}
         js = {"Content-Type": "application/json", "Host": "x.test"}
         with (mock.patch.object(server.Handler, "password", "un-long-secret"),
-              mock.patch.object(server.time, "sleep"), mock.patch.object(server, "fetch", fake)):
+              mock.patch.object(server.time, "sleep"), mock.patch.object(server, "_modules", []), mock.patch.object(server, "fetch", fake)):
             self.assertEqual(self.req("GET", "/healthz")[0], 200)
             for h in ({}, auth("faux"), auth(""), {"Authorization": "Bearer x"},
                       {"Authorization": "Basic x"}):

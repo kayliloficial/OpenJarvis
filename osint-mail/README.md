@@ -1,9 +1,10 @@
 # MailScope
 
-Analyse OSINT d'une adresse mail, en local. Python 3.10 ou plus, rien à installer.
+Analyse OSINT d'une adresse mail, en local. Python 3.10 ou plus.
 
 ```bash
 cd osint-mail
+python3 -m pip install -r requirements.txt   # facultatif : liste complète des sites
 python3 server.py        # Windows : py server.py
 ```
 
@@ -15,13 +16,16 @@ Le navigateur s'ouvre sur <http://127.0.0.1:8765>. Par défaut, le serveur n'éc
 | Appareils infectés | Hudson Rock |
 | Présence publique | Gravatar, GitHub, npm, OpenPGP, serveur de clés Ubuntu |
 | Adresse et domaine | DNS (MX, SPF, DMARC), RDAP |
-| Comptes liés | X, Spotify, Firefox, Replit, WordPress.com, plus les sites cités dans les fuites et profils |
+| Comptes liés | Environ 140 sites avec `requirements.txt`, 5 sinon, plus les sites cités dans les fuites et profils |
 | Pseudos | 11 sites avec une API publique |
 | Mots de passe | Pwned Passwords (seul un préfixe d'empreinte est envoyé) |
 
 - L'adresse analysée est transmise à ces services. Rien n'est enregistré sur le disque.
 - `HIBP_API_KEY` (clé payante, facultative) active la recherche par adresse chez Have I Been Pwned.
 - Une source muette est affichée « Pas de réponse », jamais « Rien trouvé ».
+- Les comptes sont testés avec [user-scanner](https://github.com/kaifcodec/user-scanner) (MIT). Sont
+  exclus les tests qui enverraient un mail et les sites intimes (adulte, rencontre, santé).
+- Chaque compte trouvé est revérifié avec une adresse inventée. Un site qui dit « oui » à tout est écarté.
 - Un pseudo identique ne prouve pas que le compte appartient à la même personne.
 - À utiliser sur tes propres adresses ou avec l'accord de la personne.
 
